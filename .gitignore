@@ -26,7 +26,6 @@ yarn-error.log*
 
 # local env files (do not commit secret keys)
 .env*.local
-.env
 
 # keep example template
 !.env.example
@@ -40,3 +39,4 @@ next-env.d.ts
 
 # prisma generated binaries
 prisma/migrations/*_lock
+config.bat
