@@ -23,12 +23,22 @@ import { UserRole } from '@/types';
 function SignUpContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { setCurrentUser, isAuthenticated } = useApp();
+  const { setCurrentUser, setAvailableRoles, isAuthenticated, currentUser, availableRoles } = useApp();
+
+  const paramRole = searchParams.get('role');
+  const initialRole: UserRole = paramRole === 'OWNER' ? 'OWNER' : 'PLAYER';
+  const rawParamPhone = searchParams.get('phone') || '';
+  const cleanParamPhone = rawParamPhone.replace(/\D/g, '').slice(-10);
+  const paramName = searchParams.get('name') || '';
+  const isAddingSecondRole =
+    isAuthenticated &&
+    (paramRole === 'OWNER' || paramRole === 'PLAYER') &&
+    !availableRoles.includes(paramRole);
 
   const [step, setStep] = useState<'FORM' | 'OTP'>('FORM');
-  const [role, setRole] = useState<UserRole>('PLAYER');
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState(searchParams.get('phone') || '');
+  const [role, setRole] = useState<UserRole>(initialRole);
+  const [name, setName] = useState(paramName);
+  const [phone, setPhone] = useState(cleanParamPhone);
   const [address, setAddress] = useState('Mota Varachha');
   const [city, setCity] = useState('Surat');
   const [agreeTerms, setAgreeTerms] = useState(true);
@@ -43,10 +53,16 @@ function SignUpContent() {
   const otpInputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
   useEffect(() => {
-    if (isAuthenticated) {
-      router.push('/');
+    if (isAuthenticated && !isAddingSecondRole) {
+      if (currentUser?.role === 'ADMIN') {
+        router.push('/admin');
+      } else if (currentUser?.role === 'OWNER') {
+        router.push('/owner');
+      } else {
+        router.push('/');
+      }
     }
-  }, [isAuthenticated, router]);
+  }, [isAuthenticated, isAddingSecondRole, currentUser?.role, router]);
 
   useEffect(() => {
     let interval: any = null;
@@ -161,6 +177,7 @@ function SignUpContent() {
           name: name.trim(),
           role,
           city: city.trim() || 'Surat',
+          mode: 'SIGNUP',
         }),
       });
 
@@ -187,9 +204,21 @@ function SignUpContent() {
           homeArea: profile?.homeArea || address,
           createdAt: new Date().toISOString(),
         });
+        if (Array.isArray(data.availableRoles)) {
+          setAvailableRoles(data.availableRoles);
+        } else {
+          setAvailableRoles([data.user.role as UserRole]);
+        }
       }
 
-      router.push('/');
+      const targetRole = (data.user?.role as UserRole) || role;
+      if (targetRole === 'ADMIN') {
+        router.push('/admin');
+      } else if (targetRole === 'OWNER') {
+        router.push('/owner');
+      } else {
+        router.push('/');
+      }
     } catch (err) {
       setError('Registration error. Please try again.');
     } finally {
@@ -198,7 +227,8 @@ function SignUpContent() {
   };
 
   return (
-    <div className="min-h-screen bg-white flex flex-col justify-between max-w-md mx-auto relative overflow-hidden">
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-emerald-50/40 to-slate-100 sm:py-10 sm:px-4 flex items-center justify-center">
+      <div className="w-full max-w-md bg-white sm:rounded-3xl sm:shadow-xl sm:border sm:border-slate-200/80 min-h-screen sm:min-h-0 flex flex-col justify-between relative overflow-hidden">
       
       {/* ----------------- SCREEN: SIGN UP FORM ----------------- */}
       {step === 'FORM' && (
@@ -208,7 +238,7 @@ function SignUpContent() {
             {/* Top Navigation Bar with Back Arrow and Centered Logo */}
             <div className="flex items-center justify-between pb-4">
               <Link
-                href="/login"
+                href={isAddingSecondRole ? '/profile' : '/login'}
                 className="p-2 -ml-2 rounded-full hover:bg-slate-100 text-slate-700 transition-colors"
               >
                 <ArrowLeft className="w-5 h-5" />
@@ -554,6 +584,7 @@ function SignUpContent() {
 
         </div>
       )}
+      </div>
     </div>
   );
 }

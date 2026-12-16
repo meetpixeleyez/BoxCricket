@@ -39,11 +39,19 @@ import {
   Upload,
   Copy,
   QrCode,
-  Map
+  Map,
+  LayoutDashboard,
+  CalendarDays,
+  ClipboardList
 } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import { TurfType, Ground, Box, RefundTier } from '@/types';
 import { AMENITY_OPTIONS, normalizeAmenity } from '@/lib/mockData';
 import { MapLocationPicker, AddressData } from '@/components/MapLocationPicker';
+import { OwnerDashboardView } from '@/components/owner/OwnerDashboardView';
+import { OwnerSlotManagerView } from '@/components/owner/OwnerSlotManagerView';
+import { OwnerBookingsView } from '@/components/owner/OwnerBookingsView';
+import { OfflineBookingModal } from '@/components/owner/OfflineBookingModal';
 
 // Preset Surat Turf Photos for 1-click addition
 const SAMPLE_PHOTOS = [
@@ -170,6 +178,7 @@ interface PitchFormState {
 
 export default function OwnerGroundRegistrationPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { currentUser, grounds, addGround, updateGround, localities, addLocality } = useApp();
 
   // Find if current user already owns any ground
@@ -177,8 +186,44 @@ export default function OwnerGroundRegistrationPage() {
     (g) => g.ownerPhone === currentUser.phone || g.ownerId === currentUser.id
   ) || grounds[0]; // fallback to first ground for demo testing
 
+  // Tab State: directly driven by URL searchParams (Single Source of Truth)
+  const tabParam = (searchParams.get('tab') as 'dashboard' | 'slots' | 'bookings' | 'turf') || 'dashboard';
+  const activeTab = ['dashboard', 'slots', 'bookings', 'turf'].includes(tabParam) ? tabParam : 'dashboard';
+
+  const handleNavigateTab = (tab: 'dashboard' | 'slots' | 'bookings' | 'turf') => {
+    router.push(`/owner?tab=${tab}`);
+  };
+
+  // Modal State for Offline Booking & Slot Lock
+  const [isOfflineModalOpen, setIsOfflineModalOpen] = useState(false);
+  const [offlineModalMode, setOfflineModalMode] = useState<'BOOKING' | 'LOCK'>('BOOKING');
+  const [offlineModalSlotInfo, setOfflineModalSlotInfo] = useState<{
+    box: Box;
+    date: string;
+    startTime: string;
+    endTime: string;
+  } | null>(null);
+
+  const handleOpenOfflineModal = (mode: 'BOOKING' | 'LOCK') => {
+    setOfflineModalMode(mode);
+    setOfflineModalSlotInfo(null);
+    setIsOfflineModalOpen(true);
+  };
+
+  const handleOpenOfflineModalWithSlot = (box: Box, date: string, startTime: string, endTime: string, mode: 'BOOKING' | 'LOCK') => {
+    setOfflineModalMode(mode);
+    setOfflineModalSlotInfo({ box, date, startTime, endTime });
+    setIsOfflineModalOpen(true);
+  };
+
   // Page View Mode: 'OVERVIEW' (Manage Dashboard) vs 'WIZARD' (5-Step Form)
   const [viewMode, setViewMode] = useState<'OVERVIEW' | 'WIZARD'>('OVERVIEW');
+
+  // When user switches tabs from bottom navigation (e.g. Dashboard, Slots, Bookings, My Turf), always exit wizard to show the requested tab
+  useEffect(() => {
+    setViewMode('OVERVIEW');
+  }, [tabParam]);
+
   const [currentStep, setCurrentStep] = useState<number>(2); // Default to Step 2 as requested in screenshot or start at 1
   const [isEditingExisting, setIsEditingExisting] = useState<boolean>(true);
   const [saveSuccessMessage, setSaveSuccessMessage] = useState<string | null>(null);
@@ -925,7 +970,7 @@ export default function OwnerGroundRegistrationPage() {
   // =========================================================================
   if (viewMode === 'OVERVIEW' && existingGround) {
     return (
-      <div className="p-4 space-y-4 pb-28 animate-in fade-in duration-200">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 space-y-5 pb-28 md:pb-10 animate-in fade-in duration-200">
         
         {/* Save success toast */}
         {saveSuccessMessage && (
@@ -938,6 +983,35 @@ export default function OwnerGroundRegistrationPage() {
           </div>
         )}
 
+
+        {/* Tab 1: Dashboard View */}
+        {activeTab === 'dashboard' && (
+          <OwnerDashboardView
+            ground={existingGround}
+            onOpenBookingModal={handleOpenOfflineModal}
+            onNavigateTab={handleNavigateTab}
+          />
+        )}
+
+        {/* Tab 2: Slot Manager View */}
+        {activeTab === 'slots' && (
+          <OwnerSlotManagerView
+            ground={existingGround}
+            onOpenBookingModalWithSlot={handleOpenOfflineModalWithSlot}
+          />
+        )}
+
+        {/* Tab 3: Bookings & History View */}
+        {activeTab === 'bookings' && (
+          <OwnerBookingsView
+            ground={existingGround}
+            onOpenBookingModal={handleOpenOfflineModal}
+          />
+        )}
+
+        {/* Tab 4: My Turf & Settings Overview */}
+        {activeTab === 'turf' && (
+          <div className="space-y-4 animate-in fade-in">
         {/* 1. Ground Verified Status Card */}
         <div className="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm relative overflow-hidden">
           <div className="flex items-start justify-between">
@@ -1209,6 +1283,20 @@ export default function OwnerGroundRegistrationPage() {
             Call Support
           </a>
         </div>
+        </div>
+        )}
+
+        {/* Offline Booking & Slot Lock Modal */}
+        <OfflineBookingModal
+          isOpen={isOfflineModalOpen}
+          onClose={() => setIsOfflineModalOpen(false)}
+          ground={existingGround}
+          selectedBox={offlineModalSlotInfo?.box}
+          selectedDate={offlineModalSlotInfo?.date}
+          selectedStartTime={offlineModalSlotInfo?.startTime}
+          selectedEndTime={offlineModalSlotInfo?.endTime}
+          defaultMode={offlineModalMode}
+        />
 
       </div>
     );
@@ -1218,7 +1306,7 @@ export default function OwnerGroundRegistrationPage() {
   // VIEW 2: 5-STEP GROUND REGISTRATION & EDIT WIZARD
   // =========================================================================
   return (
-    <div className="p-4 space-y-4 pb-28 animate-in fade-in duration-200">
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 space-y-5 pb-28 md:pb-10 animate-in fade-in duration-200">
       
       {/* Toast Message */}
       {saveSuccessMessage && (
@@ -1257,7 +1345,10 @@ export default function OwnerGroundRegistrationPage() {
 
           {existingGround && (
             <button
-              onClick={() => setViewMode('OVERVIEW')}
+              onClick={() => {
+                setViewMode('OVERVIEW');
+                router.push('/owner?tab=dashboard');
+              }}
               className="text-[11px] font-bold text-slate-500 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 rounded-xl transition-colors"
             >
               Exit to Dashboard

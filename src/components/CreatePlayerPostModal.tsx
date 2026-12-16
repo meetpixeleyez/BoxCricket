@@ -248,7 +248,7 @@ export const CreatePlayerPostModal: React.FC<CreatePlayerPostModalProps> = ({
       <div className="absolute inset-0 z-0" onClick={onClose} />
 
       {/* Main Bottom Sheet / Modal Card */}
-      <div className="w-full max-w-[480px] bg-white text-slate-900 rounded-t-[32px] sm:rounded-3xl shadow-2xl relative z-10 overflow-hidden max-h-[92vh] sm:max-h-[88vh] flex flex-col border border-slate-100 animate-in slide-in-from-bottom-6 duration-300">
+      <div className="w-full max-w-lg bg-white text-slate-900 rounded-t-[32px] sm:rounded-3xl shadow-2xl relative z-10 overflow-hidden max-h-[92vh] sm:max-h-[88vh] flex flex-col border border-slate-100 animate-in slide-in-from-bottom-6 duration-300">
         
         {/* Mobile Drag Indicator */}
         <div className="w-12 h-1.5 bg-slate-300 rounded-full mx-auto mt-2.5 sm:hidden" />

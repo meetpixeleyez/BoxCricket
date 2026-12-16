@@ -1,6 +1,21 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+
+// Deduplicates /api/auth/me across React StrictMode double-mounts
+let sessionFetchPromise: Promise<any> | null = null;
+function fetchSessionOnce() {
+  if (!sessionFetchPromise) {
+    sessionFetchPromise = fetch('/api/auth/me')
+      .then((res) => res.json())
+      .finally(() => {
+        setTimeout(() => {
+          sessionFetchPromise = null;
+        }, 1000);
+      });
+  }
+  return sessionFetchPromise;
+}
 import {
   User,
   UserRole,
@@ -44,7 +59,9 @@ interface OfflineBlock {
 interface AppContextType {
   currentUser: User;
   setCurrentUser: (user: User) => void;
-  switchRole: (role: UserRole) => void;
+  availableRoles: UserRole[];
+  setAvailableRoles: (roles: UserRole[]) => void;
+  switchRole: (role: UserRole) => Promise<boolean>;
   isAuthenticated: boolean;
   setIsAuthenticated: (auth: boolean) => void;
   isInitializing: boolean;
@@ -85,14 +102,43 @@ interface AppContextType {
     utr?: string;
     refundPolicySnapshot: RefundTier[];
   }) => Booking;
+  createOfflineBooking: (bookingData: {
+    boxId: string;
+    boxName: string;
+    groundId: string;
+    groundName: string;
+    groundArea: string;
+    groundPhone: string;
+    groundAddress: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+    totalAmount: number;
+    advanceAmount: number;
+    balanceAmount: number;
+    playerName: string;
+    playerPhone: string;
+    paymentMode?: 'CASH' | 'UPI';
+    notes?: string;
+  }) => Booking;
+  markBalancePaid: (bookingId: string) => void;
   cancelBooking: (bookingId: string, reason: string) => { refundAmount: number; refundPercent: number };
   verifyAdvancePayment: (bookingId: string, received: boolean) => void;
   markBookingCompleted: (bookingId: string) => void;
   
-  // Offline Blocks
+  // Offline Blocks & Locks
   offlineBlocks: OfflineBlock[];
   addOfflineBlock: (block: Omit<OfflineBlock, 'id'>) => void;
   removeOfflineBlock: (id: string) => void;
+  lockSlotForMaintenance: (lockData: {
+    boxId: string;
+    groundId: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+    reason: string;
+  }) => void;
+  unlockSlot: (identifier: string) => void;
 
   availabilityPosts: AvailabilityPost[];
   createAvailabilityPost: (post: Omit<AvailabilityPost, 'id' | 'playerId' | 'playerName' | 'createdAt' | 'status'> & { playerPhone?: string }) => AvailabilityPost;
@@ -158,6 +204,26 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return MOCK_USERS[0];
   });
 
+  const [availableRoles, setAvailableRolesState] = useState<UserRole[]>(() => {
+    if (typeof window !== 'undefined') {
+      const savedRoles = localStorage.getItem('boxkhel_roles');
+      if (savedRoles) {
+        try {
+          const parsed = JSON.parse(savedRoles);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        } catch (e) {}
+      }
+    }
+    return ['PLAYER'];
+  });
+
+  const setAvailableRoles = (roles: UserRole[]) => {
+    setAvailableRolesState(roles);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('boxkhel_roles', JSON.stringify(roles));
+    }
+  };
+
   const updateCurrentUser = (user: User) => {
     setCurrentUser(user);
     setIsAuthenticated(true);
@@ -174,8 +240,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   useEffect(() => {
     async function checkSession() {
       try {
-        const res = await fetch('/api/auth/me');
-        const data = await res.json();
+        const data = await fetchSessionOnce();
         if (data.success && data.authenticated && data.user) {
           setIsAuthenticated(true);
           const profile = data.user.playerProfile;
@@ -193,6 +258,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             createdAt: new Date().toISOString(),
           };
           setCurrentUser(userObj);
+          const rolesFromServer: UserRole[] =
+            Array.isArray(data.availableRoles) && data.availableRoles.length > 0
+              ? data.availableRoles
+              : [userObj.role];
+          setAvailableRoles(rolesFromServer);
           if (typeof window !== 'undefined') {
             localStorage.setItem('boxkhel_user', JSON.stringify(userObj));
             localStorage.setItem('boxkhel_auth', 'true');
@@ -220,9 +290,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       await fetch('/api/auth/logout', { method: 'POST' });
     } catch (e) {}
     setIsAuthenticated(false);
+    setAvailableRoles(['PLAYER']);
     if (typeof window !== 'undefined') {
       localStorage.setItem('boxkhel_auth', 'false');
       localStorage.removeItem('boxkhel_user');
+      localStorage.removeItem('boxkhel_roles');
     }
   };
 
@@ -472,15 +544,76 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   }, [grounds, bookings, offlineBlocks, availabilityPosts, teamPosts, joinRequests, teams, challenges, reviews, ledger, auditLogs, localities]);
 
-  const switchRole = (role: UserRole) => {
-    const found = MOCK_USERS.find(u => u.role === role);
-    if (found) {
-      setCurrentUser(found);
-    } else {
-      setCurrentUser({
-        ...currentUser,
-        role: role
+  // Auto-complete bookings and sync past slots automatically when end time passes
+  useEffect(() => {
+    const autoSyncSlotLifecycles = () => {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      const todayStr = `${y}-${m}-${d}`;
+      const currentMinutes = now.getHours() * 60 + now.getMinutes();
+
+      setBookings(prev => {
+        let hasChanges = false;
+        const updated = prev.map(b => {
+          if (b.status === 'CONFIRMED') {
+            const [eh, em] = b.endTime.split(':').map(Number);
+            let endMinutes = (eh || 0) * 60 + (em || 0);
+            if (eh === 0 || b.endTime === '00:00' || b.endTime === '01:00' || b.endTime === '02:00') {
+              endMinutes = (eh + 24) * 60 + (em || 0);
+            }
+
+            const isFinished = b.date < todayStr || (b.date === todayStr && endMinutes <= currentMinutes);
+            if (isFinished) {
+              hasChanges = true;
+              return { ...b, status: 'COMPLETED' as const };
+            }
+          }
+          return b;
+        });
+        return hasChanges ? updated : prev;
       });
+    };
+
+    autoSyncSlotLifecycles();
+    const interval = setInterval(autoSyncSlotLifecycles, 30000); // sync every 30s
+    return () => clearInterval(interval);
+  }, []);
+
+  const switchRole = async (role: UserRole): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/auth/switch-role', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetRole: role }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.user) {
+        return false;
+      }
+      const profile = data.user.playerProfile;
+      const userObj: User = {
+        id: data.user.id,
+        phone: data.user.phone,
+        name: data.user.name,
+        role: data.user.role as UserRole,
+        city: data.user.city || 'Surat',
+        photoUrl: data.user.photoUrl || undefined,
+        isBlocked: false,
+        playingRole: profile?.playingRole || 'ALL_ROUNDER',
+        skillLevel: profile?.skillLevel || 'INTERMEDIATE',
+        homeArea: profile?.homeArea || 'Adajan',
+        createdAt: new Date().toISOString(),
+      };
+      updateCurrentUser(userObj);
+      if (Array.isArray(data.availableRoles)) {
+        setAvailableRoles(data.availableRoles);
+      }
+      return true;
+    } catch (err) {
+      console.error('Failed to switch role:', err);
+      return false;
     }
   };
 
@@ -663,7 +796,89 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setLedger(prev => [newLedgerItem, ...prev]);
   };
 
-  // Offline Blocks
+  // Offline Bookings & Balance Collection
+  const createOfflineBooking = (bookingData: {
+    boxId: string;
+    boxName: string;
+    groundId: string;
+    groundName: string;
+    groundArea: string;
+    groundPhone: string;
+    groundAddress: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+    totalAmount: number;
+    advanceAmount: number;
+    balanceAmount: number;
+    playerName: string;
+    playerPhone: string;
+    paymentMode?: 'CASH' | 'UPI';
+    notes?: string;
+  }): Booking => {
+    const id = `BK-OFF-${Date.now().toString().slice(-6)}`;
+    const newBooking: Booking = {
+      id,
+      boxId: bookingData.boxId,
+      boxName: bookingData.boxName,
+      groundId: bookingData.groundId,
+      groundName: bookingData.groundName,
+      groundArea: bookingData.groundArea,
+      groundPhone: bookingData.groundPhone,
+      groundAddress: bookingData.groundAddress,
+      playerId: `offline_customer_${Date.now()}`,
+      playerName: bookingData.playerName,
+      playerPhone: bookingData.playerPhone,
+      date: bookingData.date,
+      startTime: bookingData.startTime,
+      endTime: bookingData.endTime,
+      totalAmount: bookingData.totalAmount,
+      advanceAmount: bookingData.advanceAmount,
+      balanceAmount: bookingData.balanceAmount,
+      paymentStatus: bookingData.balanceAmount <= 0 ? 'FULLY_PAID' : (bookingData.advanceAmount > 0 ? 'ADVANCE_PAID' : 'UNPAID'),
+      status: 'CONFIRMED',
+      refundPolicySnapshot: [],
+      utr: bookingData.paymentMode === 'UPI' ? 'UPI-OFFLINE-COLLECT' : 'CASH-AT-TURF',
+      advanceVerified: true,
+      bookingSource: 'OFFLINE',
+      paymentMode: bookingData.paymentMode || 'CASH',
+      notes: bookingData.notes,
+      createdAt: new Date().toISOString()
+    };
+
+    setBookings(prev => [newBooking, ...prev]);
+
+    // Also register in offlineBlocks to ensure instant sync across all slot pickers
+    const blockRecord: OfflineBlock = {
+      id: `block_${newBooking.id}`,
+      boxId: bookingData.boxId,
+      groundId: bookingData.groundId,
+      date: bookingData.date,
+      startTime: bookingData.startTime,
+      endTime: bookingData.endTime,
+      reason: `Offline Walk-in: ${bookingData.playerName} (${bookingData.playerPhone})`
+    };
+    setOfflineBlocks(prev => [...prev, blockRecord]);
+
+    addAuditLog('OFFLINE_BOOKING_CREATED', 'BOOKING', id, `Offline slot booked by owner for ${bookingData.playerName}`);
+    return newBooking;
+  };
+
+  const markBalancePaid = (bookingId: string) => {
+    setBookings(prev => prev.map(b => {
+      if (b.id === bookingId) {
+        return {
+          ...b,
+          balanceAmount: 0,
+          paymentStatus: 'FULLY_PAID'
+        };
+      }
+      return b;
+    }));
+    addAuditLog('BOOKING_BALANCE_COLLECTED', 'BOOKING', bookingId, `Remaining balance collected and marked fully paid.`);
+  };
+
+  // Offline Blocks & Slot Locks
   const addOfflineBlock = (block: Omit<OfflineBlock, 'id'>) => {
     const newBlock: OfflineBlock = {
       ...block,
@@ -674,6 +889,39 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const removeOfflineBlock = (id: string) => {
     setOfflineBlocks(prev => prev.filter(b => b.id !== id));
+  };
+
+  const lockSlotForMaintenance = (lockData: {
+    boxId: string;
+    groundId: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+    reason: string;
+  }) => {
+    const newBlock: OfflineBlock = {
+      id: `lock_${Date.now()}`,
+      boxId: lockData.boxId,
+      groundId: lockData.groundId,
+      date: lockData.date,
+      startTime: lockData.startTime,
+      endTime: lockData.endTime,
+      reason: lockData.reason || 'Maintenance'
+    };
+    setOfflineBlocks(prev => [...prev, newBlock]);
+    addAuditLog('SLOT_LOCKED', 'GROUND', lockData.groundId, `Slot ${lockData.date} ${lockData.startTime}-${lockData.endTime} locked: ${lockData.reason}`);
+  };
+
+  const unlockSlot = (identifier: string) => {
+    // Check if identifier is an offline block id
+    setOfflineBlocks(prev => prev.filter(b => b.id !== identifier && !b.id.includes(identifier)));
+    // Also if it's an offline booking, allow cancelling it
+    setBookings(prev => prev.map(b => {
+      if (b.id === identifier || b.id === identifier.replace('block_', '')) {
+        return { ...b, status: 'CANCELLED', cancellationReason: 'Slot released/unlocked by Owner' };
+      }
+      return b;
+    }));
   };
 
   // Find Players
@@ -929,6 +1177,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       value={{
         currentUser,
         setCurrentUser: updateCurrentUser,
+        availableRoles,
+        setAvailableRoles,
         switchRole,
         isAuthenticated,
         setIsAuthenticated,
@@ -947,12 +1197,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         toggleGroundStatus,
         bookings,
         createBooking,
+        createOfflineBooking,
+        markBalancePaid,
         cancelBooking,
         verifyAdvancePayment,
         markBookingCompleted,
         offlineBlocks,
         addOfflineBlock,
         removeOfflineBlock,
+        lockSlotForMaintenance,
+        unlockSlot,
         availabilityPosts,
         createAvailabilityPost,
         updateAvailabilityPost,

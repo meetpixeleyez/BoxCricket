@@ -16,18 +16,20 @@ export async function POST(req: NextRequest) {
 
     const normalizedPhone = normalizePhone(phone);
 
-    // Check if user already exists in DB
-    const existingUser = await prisma.user.findUnique({
+    // Check if any accounts exist for this phone in DB
+    const existingUsers = await prisma.user.findMany({
       where: { phone: normalizedPhone },
       select: { id: true, name: true, role: true, isBlocked: true },
     });
 
-    if (existingUser && existingUser.isBlocked) {
+    if (existingUsers.length > 0 && existingUsers.every((u) => u.isBlocked)) {
       return NextResponse.json(
         { success: false, message: 'This account is suspended. Please contact support.' },
         { status: 403 }
       );
     }
+
+    const firstActive = existingUsers.find((u) => !u.isBlocked) || existingUsers[0];
 
     const otpResult = await generateAndSendOTP(normalizedPhone);
 
@@ -41,9 +43,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       success: true,
       message: 'OTP sent successfully',
-      isExistingUser: !!existingUser,
-      existingUserRole: existingUser?.role || null,
-      existingUserName: existingUser?.name || null,
+      isExistingUser: existingUsers.length > 0,
+      existingRoles: existingUsers.map((u) => u.role),
+      existingUserRole: firstActive?.role || null,
+      existingUserName: firstActive?.name || null,
       devOtp: otpResult.devOtp, // For quick testing & UX
     });
   } catch (error: any) {

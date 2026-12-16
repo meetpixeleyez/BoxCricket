@@ -132,6 +132,9 @@ export interface Booking {
   cancellationReason?: string;
   refundAmount?: number;
   createdAt: string;
+  bookingSource?: 'ONLINE' | 'OFFLINE';
+  notes?: string;
+  paymentMode?: 'CASH' | 'UPI' | 'OTHER';
 }
 
 export interface PlatformFeeLedger {

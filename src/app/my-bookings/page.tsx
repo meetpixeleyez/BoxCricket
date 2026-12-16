@@ -202,7 +202,7 @@ export default function MyBookingsPage() {
   };
 
   return (
-    <div className="p-4 space-y-4 pb-28">
+    <div className="px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 space-y-5 pb-28 md:pb-10">
       
       {/* 1. Status Tabs */}
       <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-200/70 rounded-2xl">
@@ -506,7 +506,8 @@ export default function MyBookingsPage() {
           </div>
         ) : (
           /* Dynamic Cards List */
-          currentList.map((b) => {
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {currentList.map((b) => {
             const ground = grounds.find(g => g.id === b.groundId);
             const groundImage = ground?.images?.[0] || 'https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=400';
             const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${ground?.lat || 21.2450},${ground?.lng || 72.8890}`;
@@ -663,7 +664,8 @@ export default function MyBookingsPage() {
                 </div>
               </div>
             );
-          })
+          })}
+          </div>
         )}
       </div>
  

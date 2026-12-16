@@ -27,9 +27,6 @@ export async function GET(req: NextRequest) {
       where: { id: payload.userId },
       include: {
         playerProfile: true,
-        grounds: {
-          select: { id: true, name: true, city: true, status: true },
-        },
       },
     });
 
@@ -42,9 +39,15 @@ export async function GET(req: NextRequest) {
       return res;
     }
 
+    const allAccounts = await prisma.user.findMany({
+      where: { phone: user.phone, isBlocked: false },
+      select: { role: true },
+    });
+
     return NextResponse.json({
       success: true,
       authenticated: true,
+      availableRoles: allAccounts.map((a) => a.role),
       user: {
         id: user.id,
         phone: user.phone,
@@ -53,7 +56,6 @@ export async function GET(req: NextRequest) {
         city: user.city,
         photoUrl: user.photoUrl,
         playerProfile: user.playerProfile,
-        groundsCount: user.grounds?.length || 0,
       },
     });
   } catch (error) {

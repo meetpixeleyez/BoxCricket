@@ -36,7 +36,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onSuccess,
   initialMode = 'SIGN_IN'
 }) => {
-  const { setCurrentUser } = useApp();
+  const { setCurrentUser, setAvailableRoles } = useApp();
 
   // Mode: 'SIGN_IN' | 'SIGN_UP' | 'OTP'
   const [mode, setMode] = useState<'SIGN_IN' | 'SIGN_UP' | 'OTP'>('SIGN_IN');
@@ -217,6 +217,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           homeArea: profile?.homeArea || preferredArea,
           createdAt: new Date().toISOString(),
         });
+        if (Array.isArray(data.availableRoles)) {
+          setAvailableRoles(data.availableRoles);
+        } else {
+          setAvailableRoles([data.user.role as UserRole]);
+        }
       }
 
       onClose();

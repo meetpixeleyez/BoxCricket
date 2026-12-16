@@ -105,7 +105,7 @@ export default function TeamsChallengesPage() {
   };
 
   return (
-    <div className="p-4 space-y-4 pb-24">
+    <div className="px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 space-y-5 pb-24 md:pb-10">
       
       {/* 1. Header Banner */}
       <div className="p-4 rounded-3xl bg-[#065f46] text-white shadow-md space-y-2 relative overflow-hidden">

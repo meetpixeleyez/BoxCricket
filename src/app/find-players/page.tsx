@@ -288,7 +288,7 @@ export default function FindPlayersPage() {
   };
 
   return (
-    <div className="p-4 space-y-4 pb-24">
+    <div className="px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 space-y-5 pb-24 md:pb-10">
       
       {/* 1. Main Tabs: Need Team vs Need Players vs My Activity */}
       <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-200/70 rounded-2xl">
@@ -599,7 +599,8 @@ export default function FindPlayersPage() {
               </button>
             </div>
           ) : (
-            filteredAvailabilityPosts.map((post) => {
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredAvailabilityPosts.map((post) => {
               return (
                 <div 
                   key={post.id}
@@ -681,7 +682,8 @@ export default function FindPlayersPage() {
 
                 </div>
               );
-            })
+            })}
+            </div>
           )
         )}
 
@@ -711,7 +713,8 @@ export default function FindPlayersPage() {
               </button>
             </div>
           ) : (
-            filteredTeamPosts.map((post) => {
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredTeamPosts.map((post) => {
               return (
                 <div 
                   key={post.id}
@@ -811,7 +814,8 @@ export default function FindPlayersPage() {
 
                 </div>
               );
-            })
+            })}
+            </div>
           )
         )}
 

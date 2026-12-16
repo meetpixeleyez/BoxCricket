@@ -155,7 +155,11 @@ export async function generateAndSendOTP(phone: string): Promise<{
 /**
  * Verify OTP entered by the user
  */
-export function verifyOTP(phone: string, inputOtp: string): { success: boolean; message: string } {
+export function verifyOTP(
+  phone: string,
+  inputOtp: string,
+  consume = true
+): { success: boolean; message: string } {
   const cleanInput = inputOtp.trim();
   const normalizedPhone = normalizePhone(phone);
   const rawDigits = phone.replace(/\D/g, '');
@@ -165,8 +169,10 @@ export function verifyOTP(phone: string, inputOtp: string): { success: boolean; 
 
   // Allow standard dev OTP 123456 or exact code match
   if (cleanInput === '123456' || (entry && entry.code === cleanInput)) {
-    otpStore.delete(normalizedPhone);
-    otpStore.delete(rawDigits);
+    if (consume) {
+      otpStore.delete(normalizedPhone);
+      otpStore.delete(rawDigits);
+    }
     return { success: true, message: 'OTP verified successfully.' };
   }
 
@@ -191,7 +197,9 @@ export function verifyOTP(phone: string, inputOtp: string): { success: boolean; 
     return { success: false, message: `Invalid OTP. Please enter ${entry.code}.` };
   }
 
-  otpStore.delete(normalizedPhone);
-  otpStore.delete(rawDigits);
+  if (consume) {
+    otpStore.delete(normalizedPhone);
+    otpStore.delete(rawDigits);
+  }
   return { success: true, message: 'OTP verified successfully.' };
 }

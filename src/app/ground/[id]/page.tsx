@@ -212,11 +212,11 @@ export default function GroundDetailPage() {
   };
 
   return (
-    <div className="pb-28">
+    <div className="pb-28 lg:px-8 lg:pt-6">
       
       {/* 1. Hero Turf Image Carousel Header */}
       <div 
-        className="relative h-64 sm:h-72 w-full bg-slate-900 group select-none overflow-hidden cursor-pointer"
+        className="relative h-64 sm:h-80 lg:h-96 w-full bg-slate-900 group select-none overflow-hidden cursor-pointer lg:rounded-3xl lg:shadow-md"
         onMouseEnter={() => setIsAutoScrolling(false)}
         onMouseLeave={() => setIsAutoScrolling(true)}
         onTouchStart={handleTouchStart}
@@ -310,7 +310,7 @@ export default function GroundDetailPage() {
         )}
       </div>
 
-      <div className="p-4 space-y-5">
+      <div className="p-4 sm:p-6 lg:px-0 space-y-6">
         
         {/* 2. Ground Title & Location */}
         <div>
@@ -568,21 +568,23 @@ export default function GroundDetailPage() {
       </div>
 
       {/* 10. Fixed Bottom Bar */}
-      <div className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[480px] bg-white border-t border-slate-200 px-4 py-3 flex items-center justify-between z-40 shadow-2xl safe-area-bottom">
-        <div>
-          <div className="text-[10px] text-slate-400 font-medium">Starting from</div>
-          <div className="text-lg font-black text-slate-900">
-            ₹{ground.boxes[0]?.basePrice || 800} <span className="text-xs font-normal text-slate-400">/hour</span>
+      <div className="fixed bottom-0 inset-x-0 w-full bg-white/95 backdrop-blur-md border-t border-slate-200 z-40 shadow-2xl safe-area-bottom">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between">
+          <div>
+            <div className="text-[10px] text-slate-400 font-medium">Starting from</div>
+            <div className="text-lg font-black text-slate-900">
+              ₹{ground.boxes[0]?.basePrice || 800} <span className="text-xs font-normal text-slate-400">/hour</span>
+            </div>
           </div>
-        </div>
 
-        <button
-          onClick={() => handleOpenSlots()}
-          className="px-6 py-3.5 stitch-btn-orange text-sm flex items-center space-x-2 cursor-pointer"
-        >
-          <Calendar className="w-4 h-4" />
-          <span>Select Date & Book</span>
-        </button>
+          <button
+            onClick={() => handleOpenSlots()}
+            className="px-6 py-3.5 stitch-btn-orange text-sm flex items-center space-x-2 cursor-pointer"
+          >
+            <Calendar className="w-4 h-4" />
+            <span>Select Date & Book</span>
+          </button>
+        </div>
       </div>
 
       {/* Slot Picker Modal */}

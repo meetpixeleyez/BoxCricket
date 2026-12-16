@@ -234,7 +234,7 @@ export const HomeMatchmakingCarousel: React.FC<HomeMatchmakingCarouselProps> = (
 
       {/* ─── CAROUSEL SLIDER VIEW: SOLO PLAYERS ─── */}
       {activeTab === 'SOLO' && filteredSoloPosts.length > 0 && (
-        <div className="flex items-stretch space-x-3 overflow-x-auto no-scrollbar snap-x snap-mandatory pt-0.5 pb-2 -mx-4 px-4">
+        <div className="flex items-stretch space-x-3 overflow-x-auto no-scrollbar snap-x snap-mandatory pt-0.5 pb-2 -mx-4 px-4 md:mx-0 md:px-0 md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-4 md:space-x-0 md:overflow-visible">
           {filteredSoloPosts.map((post) => {
             const isOwnPost = post.playerId === currentUser.id || post.playerPhone === currentUser.phone;
             const roleInfo = ROLE_BADGE_MAP[post.role] || ROLE_BADGE_MAP.ALL_ROUNDER;
@@ -242,9 +242,9 @@ export const HomeMatchmakingCarousel: React.FC<HomeMatchmakingCarouselProps> = (
             return (
               <div
                 key={post.id}
-                className={`min-w-[270px] max-w-[285px] sm:min-w-[290px] snap-start flex-shrink-0 bg-white rounded-3xl border ${
+                className={`min-w-[270px] max-w-[285px] md:min-w-0 md:max-w-none snap-start flex-shrink-0 bg-white rounded-3xl border ${
                   isOwnPost ? 'border-orange-300 ring-1 ring-orange-400/20' : 'border-slate-200/90'
-                } p-3.5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden`}
+                } p-3.5 sm:p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden`}
               >
                 {/* Top Banner Tag if Own Post */}
                 {isOwnPost && (
@@ -369,16 +369,16 @@ export const HomeMatchmakingCarousel: React.FC<HomeMatchmakingCarouselProps> = (
 
       {/* ─── CAROUSEL SLIDER VIEW: TEAM REQUIREMENTS ─── */}
       {activeTab === 'TEAM' && filteredTeamPosts.length > 0 && (
-        <div className="flex items-stretch space-x-3 overflow-x-auto no-scrollbar snap-x snap-mandatory pt-0.5 pb-2 -mx-4 px-4">
+        <div className="flex items-stretch space-x-3 overflow-x-auto no-scrollbar snap-x snap-mandatory pt-0.5 pb-2 -mx-4 px-4 md:mx-0 md:px-0 md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-4 md:space-x-0 md:overflow-visible">
           {filteredTeamPosts.map((post) => {
             const isOwnPost = post.captainId === currentUser.id || post.captainPhone === currentUser.phone;
 
             return (
               <div
                 key={post.id}
-                className={`min-w-[270px] max-w-[285px] sm:min-w-[290px] snap-start flex-shrink-0 bg-white rounded-3xl border ${
+                className={`min-w-[270px] max-w-[285px] md:min-w-0 md:max-w-none snap-start flex-shrink-0 bg-white rounded-3xl border ${
                   isOwnPost ? 'border-orange-300 ring-1 ring-orange-400/20' : 'border-slate-200/90'
-                } p-3.5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden`}
+                } p-3.5 sm:p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden`}
               >
                 {/* Top Banner Tag if Own Post */}
                 {isOwnPost && (

@@ -6,7 +6,14 @@ import { UserRole } from '@prisma/client';
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { phone, otp, name, role = 'PLAYER', city = 'Surat' } = body;
+    const { phone, otp, name, role, city = 'Surat', mode } = body as {
+      phone?: string;
+      otp?: string | number;
+      name?: string;
+      role?: UserRole;
+      city?: string;
+      mode?: 'LOGIN' | 'SIGNUP';
+    };
 
     if (!phone || !otp) {
       return NextResponse.json(
@@ -16,55 +23,53 @@ export async function POST(req: NextRequest) {
     }
 
     const normalizedPhone = normalizePhone(phone);
+    const validRole: UserRole | undefined =
+      role && ['PLAYER', 'OWNER', 'ADMIN'].includes(role) ? (role as UserRole) : undefined;
 
-    // 1. Verify OTP code
-    const otpVerification = verifyOTP(normalizedPhone, otp.toString());
-    if (!otpVerification.success) {
-      return NextResponse.json(
-        { success: false, message: otpVerification.message },
-        { status: 400 }
-      );
-    }
-
-    // 2. Check if user already exists
-    let user = await prisma.user.findUnique({
-      where: { phone: normalizedPhone },
-      include: {
-        playerProfile: true,
-        grounds: true,
-      },
-    });
-
-    if (!user) {
-      // If user does not exist and name wasn't provided yet, ask frontend to complete profile
-      if (!name || name.trim().length === 0) {
-        return NextResponse.json({
-          success: true,
-          isNewUser: true,
-          phone: normalizedPhone,
-          message: 'OTP verified. Please complete your registration name and role.',
-        });
+    // ── SIGNUP FLOW (explicit role + name) ────────────────────────────────────
+    if (mode === 'SIGNUP' || (name && name.trim().length > 0 && validRole)) {
+      const otpVerification = verifyOTP(normalizedPhone, otp.toString(), true);
+      if (!otpVerification.success) {
+        return NextResponse.json(
+          { success: false, message: otpVerification.message },
+          { status: 400 }
+        );
       }
 
-      // Validating role
-      const validRole = ['PLAYER', 'OWNER', 'ADMIN'].includes(role)
-        ? (role as UserRole)
-        : UserRole.PLAYER;
+      const targetRole = validRole || UserRole.PLAYER;
+      const existing = await prisma.user.findUnique({
+        where: { phone_role: { phone: normalizedPhone, role: targetRole } },
+      });
 
-      // Calculate 3 months 0% platform fee trial for new owners
+      if (existing) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `A ${targetRole.toLowerCase()} account with this phone number already exists. Please sign in.`,
+          },
+          { status: 409 }
+        );
+      }
+
+      if (!name || name.trim().length === 0) {
+        return NextResponse.json(
+          { success: false, message: 'Full name is required to register.' },
+          { status: 400 }
+        );
+      }
+
       const feeFreeUntil = new Date();
       feeFreeUntil.setMonth(feeFreeUntil.getMonth() + 3);
 
-      // Create new user in PostgreSQL
-      user = await prisma.user.create({
+      const user = await prisma.user.create({
         data: {
           phone: normalizedPhone,
           name: name.trim(),
-          role: validRole,
+          role: targetRole,
           city: city || 'Surat',
-          feeFreeUntil: validRole === UserRole.OWNER ? feeFreeUntil : null,
+          feeFreeUntil: targetRole === UserRole.OWNER ? feeFreeUntil : null,
           playerProfile:
-            validRole === UserRole.PLAYER
+            targetRole === UserRole.PLAYER
               ? {
                   create: {
                     playingRole: 'ALL_ROUNDER',
@@ -74,21 +79,109 @@ export async function POST(req: NextRequest) {
                 }
               : undefined,
         },
-        include: {
-          playerProfile: true,
-          grounds: true,
+        include: { playerProfile: true },
+      });
+
+      const allAccounts = await prisma.user.findMany({
+        where: { phone: normalizedPhone, isBlocked: false },
+        select: { role: true },
+      });
+      const availableRoles = allAccounts.map((a) => a.role);
+
+      const token = await signAuthToken({
+        userId: user.id,
+        phone: user.phone,
+        role: user.role,
+        name: user.name,
+      });
+
+      const response = NextResponse.json({
+        success: true,
+        isNewUser: false,
+        availableRoles,
+        user: {
+          id: user.id,
+          phone: user.phone,
+          name: user.name,
+          role: user.role,
+          city: user.city,
+          photoUrl: user.photoUrl,
+          playerProfile: user.playerProfile,
         },
+      });
+
+      response.cookies.set(COOKIE_NAME, token, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 30 * 24 * 60 * 60,
+      });
+      return response;
+    }
+
+    // ── LOGIN FLOW ────────────────────────────────────────────────────────────
+    const accounts = await prisma.user.findMany({
+      where: { phone: normalizedPhone, isBlocked: false },
+      include: { playerProfile: true },
+    });
+
+    if (accounts.length === 0) {
+      const otpCheck = verifyOTP(normalizedPhone, otp.toString(), true);
+      if (!otpCheck.success) {
+        return NextResponse.json(
+          { success: false, message: otpCheck.message },
+          { status: 400 }
+        );
+      }
+      return NextResponse.json({
+        success: true,
+        isNewUser: true,
+        phone: normalizedPhone,
+        message: 'OTP verified. Please complete your registration.',
       });
     }
 
-    if (user.isBlocked) {
+    // If user has multiple accounts on this phone and hasn't picked one yet, ask them to choose
+    if (accounts.length > 1 && !validRole) {
+      const otpCheck = verifyOTP(normalizedPhone, otp.toString(), false);
+      if (!otpCheck.success) {
+        return NextResponse.json(
+          { success: false, message: otpCheck.message },
+          { status: 400 }
+        );
+      }
+      return NextResponse.json({
+        success: true,
+        requiresRoleSelection: true,
+        availableRoles: accounts.map((a) => a.role),
+        phone: normalizedPhone,
+      });
+    }
+
+    const otpVerification = verifyOTP(normalizedPhone, otp.toString(), true);
+    if (!otpVerification.success) {
       return NextResponse.json(
-        { success: false, message: 'Your account is suspended. Please contact support.' },
-        { status: 403 }
+        { success: false, message: otpVerification.message },
+        { status: 400 }
       );
     }
 
-    // 3. Generate JWT Token
+    const user = validRole
+      ? accounts.find((a) => a.role === validRole)
+      : accounts[0];
+
+    if (!user) {
+      return NextResponse.json({
+        success: true,
+        isNewUser: true,
+        phone: normalizedPhone,
+        message: 'No account found for this role. Please complete your registration.',
+      });
+    }
+
+    const availableRoles = accounts.map((a) => a.role);
+
     const token = await signAuthToken({
       userId: user.id,
       phone: user.phone,
@@ -96,10 +189,10 @@ export async function POST(req: NextRequest) {
       name: user.name,
     });
 
-    // 4. Create response and set secure httpOnly session cookie
     const response = NextResponse.json({
       success: true,
-      message: 'Login successful',
+      isNewUser: false,
+      availableRoles,
       user: {
         id: user.id,
         phone: user.phone,
@@ -111,21 +204,19 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    response.cookies.set({
-      name: COOKIE_NAME,
-      value: token,
+    response.cookies.set(COOKIE_NAME, token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: 30 * 24 * 60 * 60, // 30 days
+      maxAge: 30 * 24 * 60 * 60,
     });
 
     return response;
-  } catch (error: any) {
-    console.error('Error in verify-otp route:', error);
+  } catch (error) {
+    console.error('Error in verify-otp:', error);
     return NextResponse.json(
-      { success: false, message: 'Server error during verification. Please try again.' },
+      { success: false, message: 'Verification failed. Please try again.' },
       { status: 500 }
     );
   }

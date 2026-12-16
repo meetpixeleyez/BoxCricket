@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
+import React, { useEffect, useState, Suspense } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useApp } from '@/context/AppContext';
 import { Header } from '@/components/Header';
 import { Navigation } from '@/components/Navigation';
@@ -9,10 +9,11 @@ import { Loader2 } from 'lucide-react';
 
 const PUBLIC_ROUTES = ['/login', '/signup'];
 
-export const AppLayoutWrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+const AppLayoutContent: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const router = useRouter();
-  const { isAuthenticated, isInitializing } = useApp();
+  const { isAuthenticated, isInitializing, currentUser, availableRoles } = useApp();
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -20,16 +21,38 @@ export const AppLayoutWrapper: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   const isPublicRoute = PUBLIC_ROUTES.includes(pathname);
+  const requestedRole = pathname === '/signup' ? searchParams.get('role') : null;
+  const isAddingSecondRole =
+    isAuthenticated &&
+    pathname === '/signup' &&
+    (requestedRole === 'OWNER' || requestedRole === 'PLAYER') &&
+    !availableRoles.includes(requestedRole);
 
   useEffect(() => {
     if (!mounted || isInitializing) return;
 
+    const homeRoute =
+      currentUser.role === 'ADMIN'
+        ? '/admin'
+        : currentUser.role === 'OWNER'
+        ? '/owner'
+        : '/';
+
     if (!isAuthenticated && !isPublicRoute) {
       router.replace('/login');
-    } else if (isAuthenticated && isPublicRoute) {
-      router.replace('/');
+    } else if (isAuthenticated && isPublicRoute && !isAddingSecondRole) {
+      router.replace(homeRoute);
+    } else if (isAuthenticated && !isPublicRoute) {
+      // Enforce strict role boundaries
+      if (currentUser.role === 'ADMIN' && !pathname.startsWith('/admin') && !pathname.startsWith('/profile')) {
+        router.replace('/admin');
+      } else if (currentUser.role === 'OWNER' && !pathname.startsWith('/owner') && !pathname.startsWith('/profile')) {
+        router.replace('/owner');
+      } else if (currentUser.role === 'PLAYER' && (pathname.startsWith('/admin') || pathname.startsWith('/owner'))) {
+        router.replace('/');
+      }
     }
-  }, [mounted, isInitializing, isAuthenticated, isPublicRoute, router]);
+  }, [mounted, isInitializing, isAuthenticated, isPublicRoute, isAddingSecondRole, currentUser.role, pathname, router]);
 
   // Loading spinner while checking initial auth
   if (!mounted || isInitializing) {
@@ -50,11 +73,11 @@ export const AppLayoutWrapper: React.FC<{ children: React.ReactNode }> = ({ chil
     );
   }
 
-  // If not authenticated and on public route (Login / Signup)
-  if (!isAuthenticated && isPublicRoute) {
+  // If not authenticated and on public route (Login / Signup) OR adding a second role on /signup
+  if ((!isAuthenticated && isPublicRoute) || isAddingSecondRole) {
     return (
       <div className="app-container min-h-screen bg-slate-50">
-        <main className="flex-1">
+        <main className="flex-1 flex flex-col">
           {children}
         </main>
       </div>
@@ -74,10 +97,18 @@ export const AppLayoutWrapper: React.FC<{ children: React.ReactNode }> = ({ chil
   return (
     <div className="app-container">
       <Header />
-      <main className="flex-1 pb-24">
+      <main className="flex-1 pb-24 md:pb-10 page-shell">
         {children}
       </main>
       <Navigation />
     </div>
+  );
+};
+
+export const AppLayoutWrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  return (
+    <Suspense fallback={null}>
+      <AppLayoutContent>{children}</AppLayoutContent>
+    </Suspense>
   );
 };

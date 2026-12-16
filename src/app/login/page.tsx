@@ -25,9 +25,10 @@ const DEMO_NAMES: Record<string, string> = {
 
 export default function LoginPage() {
   const router = useRouter();
-  const { setCurrentUser, isAuthenticated } = useApp();
+  const { setCurrentUser, setAvailableRoles, isAuthenticated, currentUser } = useApp();
 
-  const [step, setStep] = useState<'PHONE' | 'OTP'>('PHONE');
+  const [step, setStep] = useState<'PHONE' | 'OTP' | 'SELECT_ROLE'>('PHONE');
+  const [pendingRoles, setPendingRoles] = useState<UserRole[]>([]);
   const [phone, setPhone] = useState('9876543210');
   const [rememberMe, setRememberMe] = useState(true);
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
@@ -39,12 +40,18 @@ export default function LoginPage() {
 
   const otpInputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
-  // If already authenticated, redirect to home
+  // If already authenticated, redirect to role home
   useEffect(() => {
     if (isAuthenticated) {
-      router.push('/');
+      if (currentUser?.role === 'ADMIN') {
+        router.push('/admin');
+      } else if (currentUser?.role === 'OWNER') {
+        router.push('/owner');
+      } else {
+        router.push('/');
+      }
     }
-  }, [isAuthenticated, router]);
+  }, [isAuthenticated, currentUser?.role, router]);
 
   // Resend Timer
   useEffect(() => {
@@ -140,7 +147,7 @@ export default function LoginPage() {
   };
 
   // Verify OTP
-  const handleVerifyOtp = async () => {
+  const handleVerifyOtp = async (selectedRole?: UserRole) => {
     const fullOtp = otp.join('');
     if (fullOtp.length !== 6) {
       setError('Please enter all 6 digits of the OTP.');
@@ -157,7 +164,8 @@ export default function LoginPage() {
         body: JSON.stringify({
           phone,
           otp: fullOtp,
-          name: DEMO_NAMES[phone] || undefined,
+          role: selectedRole,
+          mode: 'LOGIN',
         }),
       });
 
@@ -171,6 +179,13 @@ export default function LoginPage() {
 
       if (data.isNewUser) {
         router.push(`/signup?phone=${encodeURIComponent(phone)}`);
+        return;
+      }
+
+      if (data.requiresRoleSelection && Array.isArray(data.availableRoles)) {
+        setPendingRoles(data.availableRoles);
+        setStep('SELECT_ROLE');
+        setLoading(false);
         return;
       }
 
@@ -189,9 +204,21 @@ export default function LoginPage() {
           homeArea: profile?.homeArea || 'Adajan',
           createdAt: new Date().toISOString(),
         });
+        if (Array.isArray(data.availableRoles)) {
+          setAvailableRoles(data.availableRoles);
+        } else {
+          setAvailableRoles([data.user.role as UserRole]);
+        }
       }
 
-      router.push('/');
+      const role = (data.user?.role as UserRole) || 'PLAYER';
+      if (role === 'ADMIN') {
+        router.push('/admin');
+      } else if (role === 'OWNER') {
+        router.push('/owner');
+      } else {
+        router.push('/');
+      }
     } catch (err) {
       setError('Verification error. Please try again.');
     } finally {
@@ -200,7 +227,8 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-white flex flex-col justify-between max-w-md mx-auto relative overflow-hidden">
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-emerald-50/40 to-slate-100 sm:py-10 sm:px-4 flex items-center justify-center">
+      <div className="w-full max-w-md bg-white sm:rounded-3xl sm:shadow-xl sm:border sm:border-slate-200/80 min-h-screen sm:min-h-0 flex flex-col justify-between relative overflow-hidden">
       
       {/* ----------------- SCREEN: LOGIN / WELCOME BACK ----------------- */}
       {step === 'PHONE' && (
@@ -488,7 +516,7 @@ export default function LoginPage() {
           {/* Action Buttons */}
           <div className="space-y-3 pt-6">
             <button
-              onClick={handleVerifyOtp}
+              onClick={() => handleVerifyOtp()}
               disabled={loading || otp.join('').length !== 6}
               className="w-full py-4 rounded-2xl bg-[#065f46] hover:bg-[#044e3a] active:scale-[0.99] text-white text-sm font-bold flex items-center justify-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-lg shadow-emerald-900/20 transition-all"
             >
@@ -517,6 +545,71 @@ export default function LoginPage() {
         </div>
       )}
 
+      {/* ----------------- SCREEN: SELECT ACCOUNT ROLE (IF MULTIPLE EXIST) ----------------- */}
+      {step === 'SELECT_ROLE' && (
+        <div className="flex flex-col flex-1 px-6 pt-8 pb-8 animate-in fade-in duration-200 justify-between">
+          <div className="space-y-6">
+            <div>
+              <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-black text-emerald-800 uppercase tracking-wider mb-2">
+                2 Accounts Found on +91 {phone}
+              </span>
+              <h2 className="text-2xl font-black text-slate-900 tracking-tight">Choose Account</h2>
+              <p className="text-xs text-slate-500 mt-1">
+                You have multiple roles linked to this phone number. Select which workspace to open.
+              </p>
+            </div>
+
+            {error && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                {error}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              {pendingRoles.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  disabled={loading}
+                  onClick={() => handleVerifyOtp(r)}
+                  className="w-full p-4 rounded-2xl border-2 border-slate-200 hover:border-emerald-600 bg-white hover:bg-emerald-50/50 text-left flex items-center justify-between transition-all cursor-pointer disabled:opacity-60"
+                >
+                  <div className="flex items-center space-x-3">
+                    <div className={`w-11 h-11 rounded-xl flex items-center justify-center text-xl ${
+                      r === 'OWNER' ? 'bg-amber-100' : r === 'ADMIN' ? 'bg-rose-100' : 'bg-emerald-100'
+                    }`}>
+                      {r === 'OWNER' ? '👑' : r === 'ADMIN' ? '🛡️' : '🏏'}
+                    </div>
+                    <div>
+                      <div className="text-sm font-black text-slate-900">
+                        {r === 'OWNER' ? 'Turf Owner Account' : r === 'ADMIN' ? 'Admin Account' : 'Player Account'}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {r === 'OWNER'
+                          ? 'Manage turfs, slots, and walk-in bookings'
+                          : r === 'ADMIN'
+                          ? 'Platform command center & approvals'
+                          : 'Book box cricket turfs & find players'}
+                      </div>
+                    </div>
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-emerald-700" />
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setStep('PHONE')}
+            className="w-full py-2.5 text-center text-xs font-bold text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+          >
+            Back to Phone Number
+          </button>
+        </div>
+      )}
+
+      </div>
     </div>
   );
 }

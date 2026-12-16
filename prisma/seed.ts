@@ -7,14 +7,13 @@ async function main() {
 
   // 1. Admin User
   const admin = await prisma.user.upsert({
-    where: { phone: '+919876543212' },
+    where: { phone_role: { phone: '+919876543212', role: UserRole.ADMIN } },
     update: {},
     create: {
       phone: '+919876543212',
       name: 'Surat BoxKhel Admin',
       role: UserRole.ADMIN,
       city: 'Surat',
-      photoUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
     },
   });
   console.log('✅ Admin user created:', admin.name);
@@ -24,14 +23,13 @@ async function main() {
   trialEnd.setMonth(trialEnd.getMonth() + 3);
 
   const owner = await prisma.user.upsert({
-    where: { phone: '+919876543211' },
+    where: { phone_role: { phone: '+919876543211', role: UserRole.OWNER } },
     update: {},
     create: {
       phone: '+919876543211',
       name: 'Rajesh Shah',
       role: UserRole.OWNER,
       city: 'Surat',
-      photoUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
       feeFreeUntil: trialEnd,
     },
   });
@@ -39,14 +37,13 @@ async function main() {
 
   // 3. Player User
   const player = await prisma.user.upsert({
-    where: { phone: '+919876543210' },
+    where: { phone_role: { phone: '+919876543210', role: UserRole.PLAYER } },
     update: {},
     create: {
       phone: '+919876543210',
       name: 'Hardik Patel',
       role: UserRole.PLAYER,
       city: 'Surat',
-      photoUrl: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150',
       playerProfile: {
         create: {
           playingRole: 'ALL_ROUNDER',

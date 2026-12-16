@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { useApp } from '@/context/AppContext';
 import { SURAT_AREAS } from '@/lib/mockData';
 import { 
@@ -20,7 +21,9 @@ import {
 } from 'lucide-react';
 import { Ground, TurfType } from '@/types';
 
-export default function AdminCenterPage() {
+function AdminCenterContent() {
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get('tab');
   const { 
     currentUser, 
     grounds, 
@@ -33,6 +36,16 @@ export default function AdminCenterPage() {
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'ONBOARD' | 'GROUNDS' | 'AUDIT_LOGS' | 'METRICS'>('GROUNDS');
+
+  useEffect(() => {
+    if (tabParam === 'GROUNDS' || tabParam === 'METRICS' || tabParam === 'AUDIT_LOGS') {
+      setActiveTab(tabParam);
+    }
+  }, [tabParam]);
+
+  if (currentUser.role !== 'ADMIN') {
+    return null;
+  }
   const [showOnboardModal, setShowOnboardModal] = useState(false);
 
   // Form: Onboard Ground on behalf of owner
@@ -375,5 +388,13 @@ export default function AdminCenterPage() {
       )}
 
     </div>
+  );
+}
+
+export default function AdminCenterPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-slate-500 text-sm">Loading Admin Center...</div>}>
+      <AdminCenterContent />
+    </Suspense>
   );
 }
