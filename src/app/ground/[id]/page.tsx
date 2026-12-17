@@ -27,6 +27,7 @@ import { BookingCheckoutModal } from '@/components/BookingCheckoutModal';
 import { GroundMiniMap } from '@/components/GroundMiniMap';
 import { Box, TurfType } from '@/types';
 import { normalizeAmenity } from '@/lib/mockData';
+import { getCurrentBoxPrice, getGroundCurrentMinPrice } from '@/lib/slotPricing';
 
 // Map registered amenities to visual icons with intelligent fallbacks
 const AMENITY_ICON_MAP: Record<string, string> = {
@@ -83,7 +84,7 @@ const formatTimeAMPM = (timeStr?: string): string => {
 export default function GroundDetailPage() {
   const { id } = useParams();
   const router = useRouter();
-  const { grounds } = useApp();
+  const { grounds, reviews } = useApp();
 
   const ground = grounds.find((g) => g.id === id) || grounds[0];
 
@@ -420,7 +421,7 @@ export default function GroundDetailPage() {
 
                         <div className="text-right flex-shrink-0">
                           <div className="text-sm font-black text-emerald-800">
-                            ₹{box.basePrice}<span className="text-[9px] font-normal text-slate-400">/hr</span>
+                            ₹{getCurrentBoxPrice(box)}<span className="text-[9px] font-normal text-slate-400">/hr</span>
                           </div>
                         </div>
                       </div>
@@ -503,66 +504,88 @@ export default function GroundDetailPage() {
           />
         </div>
 
-        {/* 8. Cancellation Policy (From Registration Step 5) */}
-        <div>
-          <h3 className="text-sm font-black text-slate-900 mb-2.5">Cancellation Policy</h3>
-          
-          <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3">
-            <div className="flex items-center space-x-1.5 text-xs font-bold text-emerald-800">
-              <Info className="w-4 h-4 text-emerald-700" />
-              <span>Owner Refund Policy</span>
-            </div>
+        {/* 8. Cancellation Policy (Shown only if Owner enabled refund policy) */}
+        {ground.paymentSettings?.refundTiers && ground.paymentSettings.refundTiers.some((t) => t.refundPercent > 0) && (
+          <div>
+            <h3 className="text-sm font-black text-slate-900 mb-2.5">Cancellation & Refund Policy</h3>
+            
+            <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3">
+              <div className="flex items-center space-x-1.5 text-xs font-bold text-emerald-800">
+                <Info className="w-4 h-4 text-emerald-700" />
+                <span>Owner Refund Policy</span>
+              </div>
 
-            {ground.paymentSettings?.refundTiers && ground.paymentSettings.refundTiers.length > 0 ? (
-              <div className={`grid gap-2 ${ground.paymentSettings.refundTiers.length <= 3 ? 'grid-cols-3' : 'grid-cols-4'}`}>
-                {ground.paymentSettings.refundTiers.map((tier, tIdx) => (
+              <div className={`grid gap-2 grid-cols-2 ${ground.paymentSettings.refundTiers.length <= 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-4'}`}>
+                {[...ground.paymentSettings.refundTiers]
+                  .sort((a, b) => b.hoursBefore - a.hoursBefore)
+                  .map((tier, tIdx) => (
                   <div key={tIdx} className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-center">
                     <div className="text-base font-black text-emerald-700">{tier.refundPercent}%</div>
                     <div className="text-[10px] text-slate-500 mt-0.5">
-                      {tier.hoursBefore === 0 ? '< Next slot' : `>${tier.hoursBefore}h prior`}
+                      {tier.hoursBefore === 0 ? '< 1h / No-show' : `>${tier.hoursBefore}h prior`}
                     </div>
                   </div>
                 ))}
               </div>
-            ) : (
-              <div className="text-xs text-slate-500">Non-refundable policy configured by turf owner.</div>
-            )}
 
-            <p className="text-[11px] text-slate-500">
-              Refunds reflect directly to your source UPI within 2 hours of slot cancellation.
-            </p>
+              <p className="text-[11px] text-slate-500">
+                Refunds reflect directly to your source UPI within 2 hours of slot cancellation.
+              </p>
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* 9. Surat Cricketers Reviews */}
-        <div>
+        {/* 9. Player Reviews */}
+        <div className="space-y-3">
           <div className="flex items-center justify-between mb-2.5">
-            <h3 className="text-sm font-black text-slate-900">Surat Cricketers Reviews</h3>
+            <h3 className="text-sm font-black text-slate-900">Player Reviews</h3>
             <span className="flex items-center text-xs font-bold text-slate-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
               <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500 mr-1" />
               {ground.avgRating}
             </span>
           </div>
 
-          <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center space-x-2.5">
-                <div className="w-9 h-9 rounded-full bg-blue-50 text-blue-800 font-bold text-xs flex items-center justify-center border border-blue-200">
-                  SV
+          {(() => {
+            const groundReviews = reviews.filter((r) => r.groundId === ground.id);
+            if (groundReviews.length === 0) {
+              return (
+                <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm text-xs text-slate-500 text-center">
+                  No player reviews yet for this ground.
                 </div>
-                <div>
-                  <div className="text-xs font-bold text-slate-900">Smit V. (Varachha Strikers)</div>
-                  <div className="text-[10px] text-slate-400">Played 2 days ago</div>
+              );
+            }
+            return groundReviews.map((review) => {
+              const initials = review.playerName
+                .split(' ')
+                .map((n) => n[0])
+                .join('')
+                .slice(0, 2)
+                .toUpperCase();
+              return (
+                <div key={review.id} className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center space-x-2.5">
+                      <div className="w-9 h-9 rounded-full bg-blue-50 text-blue-800 font-bold text-xs flex items-center justify-center border border-blue-200">
+                        {initials || 'PL'}
+                      </div>
+                      <div>
+                        <div className="text-xs font-bold text-slate-900">{review.playerName}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {new Date(review.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex text-amber-400 text-xs">
+                      {'★'.repeat(Math.max(1, Math.min(5, Math.round(review.rating))))}
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-600 italic leading-relaxed pt-1">
+                    &ldquo;{review.comment}&rdquo;
+                  </p>
                 </div>
-              </div>
-              <div className="flex text-amber-400 text-xs">
-                ★★★★★
-              </div>
-            </div>
-            <p className="text-xs text-slate-600 italic leading-relaxed pt-1">
-              "Best bounce in Adajan! Good lighting for night matches and pitch speed is uniform. Dugout fan kept our squad cool."
-            </p>
-          </div>
+              );
+            });
+          })()}
         </div>
 
       </div>
@@ -573,7 +596,7 @@ export default function GroundDetailPage() {
           <div>
             <div className="text-[10px] text-slate-400 font-medium">Starting from</div>
             <div className="text-lg font-black text-slate-900">
-              ₹{ground.boxes[0]?.basePrice || 800} <span className="text-xs font-normal text-slate-400">/hour</span>
+              ₹{getGroundCurrentMinPrice(ground)} <span className="text-xs font-normal text-slate-400">/hour</span>
             </div>
           </div>
 

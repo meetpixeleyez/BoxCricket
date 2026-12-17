@@ -43,6 +43,15 @@ export interface BoxSchedule {
   openTime: string; // "06:00"
   closeTime: string; // "02:00"
   pricePerHour: number;
+  dayStartTime?: string; // "06:00"
+  dayEndTime?: string; // "18:00"
+  dayRate?: number;
+  nightStartTime?: string; // "18:00"
+  nightEndTime?: string; // "00:00"
+  nightRate?: number;
+  weekendStartTime?: string; // "06:00"
+  weekendEndTime?: string; // "02:00"
+  weekendRate?: number;
 }
 
 export interface Box {
@@ -77,7 +86,6 @@ export interface Ground {
   lng: number;
   amenities: string[]; // ['Night Floodlights', 'Air Pavilion', 'Dugout', 'RO Drinking Water', 'Dedicated Parking', 'Changing Room', 'Live Streaming Screen']
   status: GroundStatus;
-  createdByAdminId?: string;
   avgRating: number;
   totalReviews: number;
   images: string[];

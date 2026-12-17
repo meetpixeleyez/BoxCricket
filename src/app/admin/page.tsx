@@ -84,7 +84,6 @@ function AdminCenterContent() {
       lng: 72.88,
       amenities: ['Night Floodlights', 'Pavilion Dugout', 'RO Drinking Water', 'Parking'],
       status: 'VERIFIED',
-      createdByAdminId: currentUser.id,
       images: ['https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=1000'],
       boxes: [
         {

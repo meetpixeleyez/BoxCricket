@@ -21,16 +21,32 @@ export async function PATCH(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { name, photoUrl, city, homeArea, playingRole, skillLevel } = body as {
+    const { name, photoUrl, city, homeArea, playingRole, skillLevel, paymentSettings } = body as {
       name?: string;
       photoUrl?: string | null;
       city?: string;
       homeArea?: string;
       playingRole?: string;
       skillLevel?: string;
+      paymentSettings?: {
+        upiId?: string;
+        upiName?: string;
+        qrImageUrl?: string;
+        advanceEnabled?: boolean;
+        advanceType?: 'PERCENT' | 'FIXED';
+        advanceValue?: number;
+        refundTiers?: any[];
+      };
     };
 
-    const updateData: { name?: string; photoUrl?: string | null; city?: string } = {};
+    const updateData: {
+      name?: string;
+      photoUrl?: string | null;
+      city?: string;
+      playingRole?: any;
+      skillLevel?: any;
+      homeArea?: string;
+    } = {};
     if (typeof name === 'string' && name.trim().length > 0) {
       updateData.name = name.trim();
     }
@@ -40,26 +56,48 @@ export async function PATCH(req: NextRequest) {
     if (typeof city === 'string' && city.trim().length > 0) {
       updateData.city = city.trim();
     }
+    if (playingRole) {
+      updateData.playingRole = playingRole;
+    }
+    if (skillLevel) {
+      updateData.skillLevel = skillLevel;
+    }
+    if (typeof homeArea === 'string' && homeArea.trim().length > 0) {
+      updateData.homeArea = homeArea.trim();
+    }
 
     const updatedUser = await prisma.user.update({
       where: { id: payload.userId },
       data: updateData,
-      include: { playerProfile: true },
     });
 
-    if (playingRole || skillLevel || (typeof homeArea === 'string' && homeArea.trim().length > 0)) {
-      await prisma.playerProfile.upsert({
-        where: { userId: payload.userId },
+    if (paymentSettings && payload.role === 'OWNER') {
+      await prisma.ownerPaymentSettings.upsert({
+        where: { ownerId: payload.userId },
         update: {
-          ...(playingRole ? { playingRole: playingRole as any } : {}),
-          ...(skillLevel ? { skillLevel: skillLevel as any } : {}),
-          ...(typeof homeArea === 'string' && homeArea.trim().length > 0 ? { homeArea: homeArea.trim() } : {}),
+          ...(paymentSettings.upiId !== undefined ? { upiId: paymentSettings.upiId } : {}),
+          ...(paymentSettings.upiName !== undefined ? { upiName: paymentSettings.upiName } : {}),
+          ...(paymentSettings.qrImageUrl !== undefined ? { qrImageUrl: paymentSettings.qrImageUrl } : {}),
+          ...(paymentSettings.advanceEnabled !== undefined ? { advanceEnabled: Boolean(paymentSettings.advanceEnabled) } : {}),
+          ...(paymentSettings.advanceType ? { advanceType: paymentSettings.advanceType } : {}),
+          ...(paymentSettings.advanceValue !== undefined ? { advanceValue: Number(paymentSettings.advanceValue) } : {}),
+          ...(Array.isArray(paymentSettings.refundTiers) ? { refundTiers: paymentSettings.refundTiers } : {}),
         },
         create: {
-          userId: payload.userId,
-          playingRole: (playingRole as any) || 'ALL_ROUNDER',
-          skillLevel: (skillLevel as any) || 'INTERMEDIATE',
-          homeArea: (typeof homeArea === 'string' && homeArea.trim().length > 0) ? homeArea.trim() : 'Adajan',
+          ownerId: payload.userId,
+          upiId: paymentSettings.upiId || '',
+          upiName: paymentSettings.upiName || updatedUser.name,
+          qrImageUrl: paymentSettings.qrImageUrl || '',
+          advanceEnabled: paymentSettings.advanceEnabled ?? true,
+          advanceType: paymentSettings.advanceType || 'PERCENT',
+          advanceValue: Number(paymentSettings.advanceValue) || 30,
+          refundTiers: Array.isArray(paymentSettings.refundTiers)
+            ? paymentSettings.refundTiers
+            : [
+                { hoursBefore: 12, refundPercent: 30 },
+                { hoursBefore: 3, refundPercent: 20 },
+                { hoursBefore: 0, refundPercent: 0 },
+              ],
         },
       });
     }

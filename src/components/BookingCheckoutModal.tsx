@@ -60,35 +60,72 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
     ? bookingDetails.advancePayable 
     : (ground.paymentSettings?.advanceEnabled ? Math.round((totalAmount * 30) / 100) : 0);
   const balanceAmount = totalAmount - advanceAmount;
+  const holdId: string | undefined = bookingDetails?.holdId;
+  const holdExpiresAt: string | undefined = bookingDetails?.holdExpiresAt;
 
-  // 15-Minute Hold Timer
-  const [secondsRemaining, setSecondsRemaining] = useState(15 * 60);
+  // 5-Minute Hold Timer
+  const [secondsRemaining, setSecondsRemaining] = useState(5 * 60);
   const [utrInput, setUtrInput] = useState('');
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  const releaseHold = async () => {
+    if (!holdId || confirmedBooking) return;
+    try {
+      await fetch('/api/bookings/release', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ holdId }),
+      });
+    } catch (e) {}
+  };
+
   useEffect(() => {
-    if (confirmedBooking) return;
+    if (isOpen && !confirmedBooking) {
+      if (holdExpiresAt) {
+        const diffSec = Math.max(0, Math.min(300, Math.ceil((new Date(holdExpiresAt).getTime() - Date.now()) / 1000)));
+        setSecondsRemaining(diffSec);
+      } else {
+        setSecondsRemaining(5 * 60);
+      }
+      setErrorMsg('');
+    }
+  }, [isOpen, confirmedBooking, holdExpiresAt]);
+
+  useEffect(() => {
+    if (!isOpen || confirmedBooking || !holdId) return;
+    const handleBeforeUnload = () => {
+      try {
+        navigator.sendBeacon('/api/bookings/release', JSON.stringify({ holdId }));
+      } catch (e) {}
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isOpen, confirmedBooking, holdId]);
+
+  useEffect(() => {
+    if (!isOpen || confirmedBooking) return;
     const interval = setInterval(() => {
       setSecondsRemaining((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
+          releaseHold();
           return 0;
         }
         return prev - 1;
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [confirmedBooking]);
+  }, [isOpen, confirmedBooking, holdId]);
 
   if (!isOpen) return null;
 
   const formatTimer = (secs: number) => {
     const mins = Math.floor(secs / 60);
     const s = secs % 60;
-    return `${mins}:${s < 10 ? '0' : ''}${s}`;
+    return `${mins < 10 ? '0' : ''}${mins}:${s < 10 ? '0' : ''}${s}`;
   };
 
   const handleCopyUPI = () => {
@@ -98,7 +135,12 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
     setTimeout(() => setCopiedUpi(false), 2000);
   };
 
-  const handleConfirmBooking = () => {
+  const handleConfirmBooking = async () => {
+    if (secondsRemaining <= 0) {
+      setErrorMsg('Your 5-minute checkout hold expired. Please close and select the slot again.');
+      return;
+    }
+
     const cleanedUtr = utrInput.trim().replace(/\D/g, '');
 
     if (advanceAmount > 0) {
@@ -116,6 +158,24 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
     setErrorMsg('');
 
     try {
+      if (holdId) {
+        const res = await fetch('/api/bookings/confirm', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            holdId,
+            utr: cleanedUtr || 'UPI-REF-AUTO',
+            paymentStatus: advanceAmount > 0 ? 'ADVANCE_PAID' : 'UNPAID',
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          setErrorMsg(data.message || 'Could not confirm booking.');
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
       const newBooking = createBooking({
         boxId: activeBox.id,
         boxName: activeBox.name,
@@ -158,7 +218,13 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
         <div className="p-4 border-b border-slate-100 bg-white flex items-center justify-between sticky top-0 z-20">
           <div className="flex items-center space-x-2">
             {onBack && !confirmedBooking && (
-              <button onClick={onBack} className="p-1 text-slate-500 hover:text-slate-800">
+              <button
+                onClick={() => {
+                  releaseHold();
+                  onBack();
+                }}
+                className="p-1 text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
                 <ArrowLeft className="w-5 h-5" />
               </button>
             )}
@@ -167,7 +233,13 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
             </h3>
           </div>
 
-          <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-700">
+          <button
+            onClick={() => {
+              releaseHold();
+              onClose();
+            }}
+            className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -341,11 +413,17 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
               {/* Submit CTA */}
               <button
                 onClick={handleConfirmBooking}
-                disabled={isSubmitting}
-                className="w-full py-4 stitch-btn-orange text-sm flex items-center justify-center space-x-2 shadow-lg cursor-pointer"
+                disabled={isSubmitting || secondsRemaining <= 0}
+                className="w-full py-4 stitch-btn-orange text-sm flex items-center justify-center space-x-2 shadow-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                <span>Confirm & Lock Match Slot</span>
-                <ChevronRight className="w-4 h-4" />
+                <span>
+                  {secondsRemaining <= 0
+                    ? 'Hold Expired — Select Slot Again'
+                    : isSubmitting
+                    ? 'Confirming...'
+                    : 'Confirm & Lock Match Slot'}
+                </span>
+                {secondsRemaining > 0 && <ChevronRight className="w-4 h-4" />}
               </button>
 
             </div>

@@ -25,9 +25,6 @@ export async function GET(req: NextRequest) {
 
     const user = await prisma.user.findUnique({
       where: { id: payload.userId },
-      include: {
-        playerProfile: true,
-      },
     });
 
     if (!user || user.isBlocked) {
@@ -55,7 +52,11 @@ export async function GET(req: NextRequest) {
         role: user.role,
         city: user.city,
         photoUrl: user.photoUrl,
-        playerProfile: user.playerProfile,
+        playerProfile: {
+          playingRole: user.playingRole,
+          skillLevel: user.skillLevel,
+          homeArea: user.homeArea,
+        },
       },
     });
   } catch (error) {

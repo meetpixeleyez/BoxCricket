@@ -70,7 +70,6 @@ export async function getServerSession() {
     const user = await prisma.user.findUnique({
       where: { id: payload.userId },
       include: {
-        playerProfile: true,
         grounds: {
           select: { id: true, name: true, city: true, status: true },
         },
