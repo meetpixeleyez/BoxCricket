@@ -47,6 +47,7 @@ import {
 import { useSearchParams } from 'next/navigation';
 import { TurfType, Ground, Box, RefundTier } from '@/types';
 import { AMENITY_OPTIONS, normalizeAmenity } from '@/lib/mockData';
+import { getCurrentBoxPrice, getGroundCurrentMinPrice } from '@/lib/slotPricing';
 import { MapLocationPicker, AddressData } from '@/components/MapLocationPicker';
 import { OwnerDashboardView } from '@/components/owner/OwnerDashboardView';
 import { OwnerSlotManagerView } from '@/components/owner/OwnerSlotManagerView';
@@ -170,8 +171,14 @@ interface PitchFormState {
   lengthFt: string;
   squadFormat: '6v6' | '7v7' | '8v8';
   dayRate: string;
+  dayStartTime?: string;
+  dayEndTime?: string;
   primeRate: string;
+  nightStartTime?: string;
+  nightEndTime?: string;
   weekendRate: string;
+  weekendStartTime?: string;
+  weekendEndTime?: string;
   slotDuration: '60' | '90' | '120';
   images: string[];
 }
@@ -462,6 +469,7 @@ export default function OwnerGroundRegistrationPage() {
     { hoursBefore: 1, refundPercent: 10 },
     { hoursBefore: 0, refundPercent: 0 }
   ]);
+  const [isRefundPolicyEnabled, setIsRefundPolicyEnabled] = useState<boolean>(true);
   const [showUpiQrPreview, setShowUpiQrPreview] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [showCustomRefundEditor, setShowCustomRefundEditor] = useState(false);
@@ -491,19 +499,29 @@ export default function OwnerGroundRegistrationPage() {
 
     if (g.boxes && g.boxes.length > 0) {
       setPitches(
-        g.boxes.map((b, idx) => ({
-          id: b.id || `pitch_${idx + 1}`,
-          name: b.name,
-          type: b.type,
-          widthFt: b.widthFt.toString(),
-          lengthFt: (b.heightFt || 75).toString(),
-          squadFormat: b.maxPlayers <= 12 ? '6v6' : b.maxPlayers >= 16 ? '8v8' : '7v7',
-          dayRate: (b.basePrice ? b.basePrice - 100 : 700).toString(),
-          primeRate: (b.basePrice || 900).toString(),
-          weekendRate: (b.basePrice ? b.basePrice + 200 : 1000).toString(),
-          slotDuration: (b.slotMinutes === 90 ? '90' : b.slotMinutes === 120 ? '120' : '60'),
-          images: b.images && b.images.length > 0 ? b.images : galleryImages.slice(0, 2)
-        }))
+        g.boxes.map((b, idx) => {
+          const weekdaySchedule = b.schedules?.find(s => s.dayOfWeek >= 1 && s.dayOfWeek <= 4) || b.schedules?.[0];
+          const weekendSchedule = b.schedules?.find(s => s.dayOfWeek === 0 || s.dayOfWeek === 6) || b.schedules?.[0];
+          return {
+            id: b.id || `pitch_${idx + 1}`,
+            name: b.name,
+            type: b.type,
+            widthFt: b.widthFt.toString(),
+            lengthFt: (b.heightFt || 75).toString(),
+            squadFormat: b.maxPlayers <= 12 ? '6v6' : b.maxPlayers >= 16 ? '8v8' : '7v7',
+            dayRate: (weekdaySchedule?.dayRate ?? weekdaySchedule?.pricePerHour ?? b.basePrice ?? 900).toString(),
+            dayStartTime: weekdaySchedule?.dayStartTime || '06:00',
+            dayEndTime: weekdaySchedule?.dayEndTime || '18:00',
+            primeRate: (weekdaySchedule?.nightRate ?? b.basePrice ?? 900).toString(),
+            nightStartTime: weekdaySchedule?.nightStartTime || '18:00',
+            nightEndTime: weekdaySchedule?.nightEndTime || '00:00',
+            weekendRate: (weekendSchedule?.weekendRate ?? weekendSchedule?.pricePerHour ?? b.basePrice ?? 900).toString(),
+            weekendStartTime: weekendSchedule?.weekendStartTime || weekdaySchedule?.openTime || '06:00',
+            weekendEndTime: weekendSchedule?.weekendEndTime || weekdaySchedule?.closeTime || '02:00',
+            slotDuration: (b.slotMinutes === 90 ? '90' : b.slotMinutes === 120 ? '120' : '60'),
+            images: b.images && b.images.length > 0 ? b.images : galleryImages.slice(0, 2)
+          };
+        })
       );
       setActivePitchIndex(0);
       if (g.boxes[0]?.schedules?.[0]) {
@@ -519,6 +537,7 @@ export default function OwnerGroundRegistrationPage() {
       setUpiName(g.paymentSettings.upiName || g.name);
       if (g.paymentSettings.refundTiers) {
         setRefundTiers(g.paymentSettings.refundTiers);
+        setIsRefundPolicyEnabled(g.paymentSettings.refundTiers.some((t) => t.refundPercent > 0));
       }
     }
   };
@@ -859,28 +878,44 @@ export default function OwnerGroundRegistrationPage() {
   // SAVE & PUBLISH HANDLER
   // ----------------------------------------------------
   const handleSaveGround = (stayOnPage = false) => {
-    const formattedBoxes: Box[] = pitches.map((p, idx) => ({
-      id: p.id || `box_${idx + 1}`,
-      groundId: existingGround?.id || 'ground_custom',
-      name: p.name,
-      type: p.type,
-      widthFt: parseInt(p.widthFt) || 45,
-      heightFt: parseInt(p.lengthFt) || 75,
-      maxPlayers: p.squadFormat === '6v6' ? 12 : p.squadFormat === '8v8' ? 16 : 14,
-      basePrice: parseInt(p.primeRate) || 900,
-      slotMinutes: parseInt(p.slotDuration) || 60,
-      isActive: true,
-      images: p.images && p.images.length > 0 ? p.images : galleryImages.slice(0, 2),
-      schedules: [
-        { dayOfWeek: 1, openTime, closeTime, pricePerHour: parseInt(p.dayRate) || 700 },
-        { dayOfWeek: 2, openTime, closeTime, pricePerHour: parseInt(p.dayRate) || 700 },
-        { dayOfWeek: 3, openTime, closeTime, pricePerHour: parseInt(p.dayRate) || 700 },
-        { dayOfWeek: 4, openTime, closeTime, pricePerHour: parseInt(p.dayRate) || 700 },
-        { dayOfWeek: 5, openTime, closeTime, pricePerHour: parseInt(p.primeRate) || 900 },
-        { dayOfWeek: 6, openTime, closeTime, pricePerHour: parseInt(p.weekendRate) || 1000 },
-        { dayOfWeek: 0, openTime, closeTime, pricePerHour: parseInt(p.weekendRate) || 1000 }
-      ]
-    }));
+    const formattedBoxes: Box[] = pitches.map((p, idx) => {
+      const parsedDayRate = parseInt(p.dayRate) || 700;
+      const parsedNightRate = parseInt(p.primeRate) || 900;
+      const parsedWeekendRate = parseInt(p.weekendRate) || 1000;
+      const rateMeta = {
+        dayStartTime: p.dayStartTime || '06:00',
+        dayEndTime: p.dayEndTime || '18:00',
+        dayRate: parsedDayRate,
+        nightStartTime: p.nightStartTime || '18:00',
+        nightEndTime: p.nightEndTime || '00:00',
+        nightRate: parsedNightRate,
+        weekendStartTime: p.weekendStartTime || openTime || '06:00',
+        weekendEndTime: p.weekendEndTime || closeTime || '02:00',
+        weekendRate: parsedWeekendRate,
+      };
+      return {
+        id: p.id || `box_${idx + 1}`,
+        groundId: existingGround?.id || 'ground_custom',
+        name: p.name,
+        type: p.type,
+        widthFt: parseInt(p.widthFt) || 45,
+        heightFt: parseInt(p.lengthFt) || 75,
+        maxPlayers: p.squadFormat === '6v6' ? 12 : p.squadFormat === '8v8' ? 16 : 14,
+        basePrice: parsedDayRate,
+        slotMinutes: parseInt(p.slotDuration) || 60,
+        isActive: true,
+        images: p.images && p.images.length > 0 ? p.images : galleryImages.slice(0, 2),
+        schedules: [
+          { dayOfWeek: 1, openTime, closeTime, pricePerHour: parsedDayRate, ...rateMeta },
+          { dayOfWeek: 2, openTime, closeTime, pricePerHour: parsedDayRate, ...rateMeta },
+          { dayOfWeek: 3, openTime, closeTime, pricePerHour: parsedDayRate, ...rateMeta },
+          { dayOfWeek: 4, openTime, closeTime, pricePerHour: parsedDayRate, ...rateMeta },
+          { dayOfWeek: 5, openTime, closeTime, pricePerHour: parsedNightRate, ...rateMeta },
+          { dayOfWeek: 6, openTime, closeTime, pricePerHour: parsedWeekendRate, ...rateMeta },
+          { dayOfWeek: 0, openTime, closeTime, pricePerHour: parsedWeekendRate, ...rateMeta }
+        ]
+      };
+    });
 
     const formattedPhone = `+91 ${extract10Digits(groundPhone)}`;
 
@@ -900,17 +935,19 @@ export default function OwnerGroundRegistrationPage() {
       boxes: formattedBoxes,
       status: 'VERIFIED',
       paymentSettings: {
-        upiId,
-        upiName,
-        qrImageUrl: `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&cu=INR`,
-        advanceEnabled: requireAdvance,
-        advanceType: 'PERCENT',
-        advanceValue: parseInt(advancePercent) || 30,
-        refundTiers
+        ...(existingGround?.paymentSettings || {
+          upiId,
+          upiName,
+          qrImageUrl: `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&cu=INR`,
+          advanceEnabled: requireAdvance,
+          advanceType: 'PERCENT' as const,
+          advanceValue: parseInt(advancePercent) || 30,
+        }),
+        refundTiers,
       }
     };
 
-    if (existingGround && isEditingExisting) {
+    if (existingGround) {
       updateGround(existingGround.id, groundPayload);
       setSaveSuccessMessage('Ground details updated successfully!');
     } else {
@@ -953,14 +990,13 @@ export default function OwnerGroundRegistrationPage() {
     }, 1200);
   };
 
-  // Step Progress Meta (6 Steps with Final Review & Onboarding)
+  // Step Progress Meta (5 Steps with Final Review & Onboarding)
   const stepTitles = [
-    { num: 1, label: 'Info', title: 'Ground Information', guj: 'ગ્રાઉન્ડની પ્રાથમિક વિગતો', pct: '૧૬% પૂર્ણ (Step 1 of 6)' },
-    { num: 2, label: 'Pitches', title: 'Ground & Pitch Setup', guj: 'ગ્રાઉન્ડ અને પીચ વિગતો', pct: '૩૩% પૂર્ણ (Step 2 of 6)' },
-    { num: 3, label: 'Facility', title: 'Facility & Amenities', guj: 'સુવિધાઓ અને એમેનિટીઝ', pct: '૫૦% પૂર્ણ (Step 3 of 6)' },
-    { num: 4, label: 'Photos', title: 'Ground & Pitch Photos', guj: 'ગ્રાઉન્ડના ફોટોગ્રાફ્સ', pct: '૬૬% પૂર્ણ (Step 4 of 6)' },
-    { num: 5, label: 'UPI', title: 'UPI & Booking Policy', guj: 'પેમેન્ટ અને એડવાન્સ સેટિંગ્સ', pct: '૮૩% પૂર્ણ (Step 5 of 6)' },
-    { num: 6, label: 'Review', title: 'Final Review & Onboarding', guj: 'ચકાસણી અને ગ્રાઉન્ડ રજીસ્ટ્રેશન', pct: '૧૦૦% તૈયાર (Final Review)' },
+    { num: 1, label: 'Info', title: 'Ground Information', guj: 'ગ્રાઉન્ડની પ્રાથમિક વિગતો', pct: '૨૦% પૂર્ણ (Step 1 of 5)' },
+    { num: 2, label: 'Pitches', title: 'Ground & Pitch Setup', guj: 'ગ્રાઉન્ડ અને પીચ વિગતો', pct: '૪૦% પૂર્ણ (Step 2 of 5)' },
+    { num: 3, label: 'Facility', title: 'Facility & Amenities', guj: 'સુવિધાઓ અને એમેનિટીઝ', pct: '૬૦% પૂર્ણ (Step 3 of 5)' },
+    { num: 4, label: 'Photos & Policy', title: 'Photos & Refund Policy', guj: 'ગ્રાઉન્ડના ફોટો અને રદ કરવાની નીતિ', pct: '૮૦% પૂર્ણ (Step 4 of 5)' },
+    { num: 5, label: 'Review', title: 'Final Review & Onboarding', guj: 'ચકાસણી અને ગ્રાઉન્ડ રજીસ્ટ્રેશન', pct: '૧૦૦% તૈયાર (Final Review)' },
   ];
 
   const currentStepMeta = stepTitles[currentStep - 1] || stepTitles[0];
@@ -1055,7 +1091,7 @@ export default function OwnerGroundRegistrationPage() {
             </div>
             <div className="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-center">
               <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Base Rate</div>
-              <div className="text-sm font-black text-emerald-700 mt-0.5">₹{existingGround.boxes[0]?.basePrice || 900}/hr</div>
+              <div className="text-sm font-black text-emerald-700 mt-0.5">₹{getGroundCurrentMinPrice(existingGround)}/hr</div>
             </div>
             <div className="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-center">
               <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Advance</div>
@@ -1064,32 +1100,13 @@ export default function OwnerGroundRegistrationPage() {
           </div>
         </div>
 
-        {/* 2. Onboarding Offer: 3 Months 0% Fee Banner */}
-        <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-800 to-[#065f46] text-white shadow-md relative overflow-hidden">
-          <div className="relative z-10 flex items-center justify-between">
-            <div className="space-y-0.5">
-              <div className="flex items-center space-x-1.5 text-[10px] font-black tracking-wider uppercase text-emerald-200">
-                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                <span>Special Surat Onboarding Benefit</span>
-              </div>
-              <h3 className="text-xs font-black">૩ મહિના 0% પ્લેટફોર્મ ફી (3 Months 0% Fee)</h3>
-              <p className="text-[11px] text-emerald-100/90 leading-tight">
-                All player bookings through BoxKhel are 100% free for your venue!
-              </p>
-            </div>
-            <div className="px-3 py-1.5 rounded-xl bg-white/20 backdrop-blur-sm text-center border border-white/30 text-xs font-black">
-              0% FEE
-            </div>
-          </div>
-        </div>
-
-        {/* 3. Quick Edit Section Switchers */}
+        {/* 2. Quick Edit Section Switchers */}
         <div className="space-y-2">
           <div className="flex items-center justify-between px-1">
             <h3 className="text-xs font-black uppercase tracking-wider text-slate-400">
               Manage & Update Ground Sections
             </h3>
-            <span className="text-[10px] text-emerald-700 font-bold">6 Sections</span>
+            <span className="text-[10px] text-emerald-700 font-bold">5 Sections</span>
           </div>
 
           <div className="grid grid-cols-1 gap-2">
@@ -1097,9 +1114,8 @@ export default function OwnerGroundRegistrationPage() {
               { step: 1, title: '1. Basic Information', desc: 'Ground name, phone, address, timings', icon: '📝' },
               { step: 2, title: '2. Box & Pitch Specifications', desc: `${existingGround.boxes.length} Pitches • Dimensions • Hourly rates`, icon: '🏏' },
               { step: 3, title: '3. Amenities & Facilities', desc: `${existingGround.amenities.length} Features active (Lights, Parking, Water)`, icon: '⚡' },
-              { step: 4, title: '4. Photos & Showcase', desc: `${existingGround.images.length} High-res photos uploaded`, icon: '📷' },
-              { step: 5, title: '5. UPI Payout & Policy', desc: `UPI: ${existingGround.paymentSettings?.upiId} • ${existingGround.paymentSettings?.advanceValue}% Advance`, icon: '💳' },
-              { step: 6, title: '6. Review & Onboarding', desc: 'Full ground overview, verification & live publish', icon: '🚀' },
+              { step: 4, title: '4. Photos & Policy', desc: `${existingGround.images.length} Photos • Refund policy`, icon: '📷' },
+              { step: 5, title: '5. Review & Publish', desc: 'Full ground overview, verification & live publish', icon: '🚀' },
             ].map((sec) => (
               <button
                 key={sec.step}
@@ -1204,7 +1220,7 @@ export default function OwnerGroundRegistrationPage() {
                         </div>
 
                         <div className="text-right">
-                          <div className="text-xs font-black text-emerald-800">₹{b.basePrice}/hr</div>
+                          <div className="text-xs font-black text-emerald-800">₹{getCurrentBoxPrice(b)}/hr</div>
                           <button
                             onClick={() => {
                               populateFormWithGround(existingGround);
@@ -1356,8 +1372,8 @@ export default function OwnerGroundRegistrationPage() {
           )}
         </div>
 
-        {/* 6 Step Progress Bars (Clickable to jump directly to any step) */}
-        <div className="grid grid-cols-6 gap-1.5 pt-1">
+        {/* 5 Step Progress Bars (Clickable to jump directly to any step) */}
+        <div className="grid grid-cols-5 gap-1.5 pt-1">
           {stepTitles.map((st) => {
             const isCompleted = currentStep > st.num;
             const isCurrent = currentStep === st.num;
@@ -1507,128 +1523,53 @@ export default function OwnerGroundRegistrationPage() {
             ══════════════════════════════════════════════════════════════════ */}
             <div className="rounded-3xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm space-y-4">
               
-              {/* Section Header */}
-              <div className="flex items-start justify-between">
+              {/* Section Header + Compact Map Pin Action */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
                 <div className="flex items-center space-x-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center flex-shrink-0">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center flex-shrink-0">
                     <MapPin className="w-4 h-4 text-emerald-600" />
                   </div>
                   <div>
-                    <h3 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-1.5">
-                      Ground Location & Address <span className="text-[10px] font-normal text-slate-400">સ્થાન અને સરનામું</span>
-                    </h3>
-                    <p className="text-[10px] sm:text-[11px] text-slate-500 font-medium mt-0.5">
-                      Map se pin karein (auto-fill) ya manually niche address enter karein
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-xs sm:text-sm font-black text-slate-900">
+                        Ground Location & Address
+                      </h3>
+                      {locationPinned && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-200">
+                          <Check className="w-3 h-3 text-emerald-700 stroke-[3]" /> Pinned
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {locationPinned
+                        ? 'Pin set on map — edit any field below if needed.'
+                        : 'Pin on map to auto-fill area & street address.'}
                     </p>
                   </div>
                 </div>
-                {locationPinned && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-emerald-800 bg-emerald-100/90 px-2.5 py-1 rounded-full border border-emerald-200 flex-shrink-0 shadow-sm">
-                    <Check className="w-3 h-3 text-emerald-700 stroke-[3]" /> Map Pinned
-                  </span>
-                )}
+
+                <button
+                  type="button"
+                  onClick={() => setIsMapPickerOpen(true)}
+                  className={`w-full sm:w-auto px-3.5 py-2 rounded-xl text-xs font-bold flex items-center justify-center space-x-1.5 transition-all shadow-sm flex-shrink-0 cursor-pointer ${
+                    locationPinned
+                      ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200'
+                      : 'bg-[#065f46] hover:bg-[#047857] text-white'
+                  }`}
+                >
+                  <Map className="w-3.5 h-3.5" />
+                  <span>{locationPinned ? 'Change Pin on Map' : 'Choose on Map'}</span>
+                </button>
               </div>
 
-              {/* 1. PRIMARY HERO ACTION: Map Location Selection */}
-              <div className={`rounded-2xl border-2 transition-all overflow-hidden ${
-                locationPinned 
-                  ? 'border-emerald-300 bg-gradient-to-br from-emerald-50/70 via-white to-emerald-50/30 shadow-sm' 
-                  : 'border-dashed border-emerald-400/80 bg-gradient-to-br from-emerald-50/40 via-white to-orange-50/20 hover:border-emerald-500 hover:shadow-md'
-              }`}>
-                {locationPinned ? (
-                  /* State A: Location is Pinned */
-                  <div className="p-3.5 sm:p-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="flex items-start space-x-3 min-w-0">
-                        <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center flex-shrink-0 shadow-md shadow-emerald-600/20">
-                          <MapPin className="w-5 h-5" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-xs font-black text-slate-900">
-                              {area ? `${area}, Surat` : 'Surat, Gujarat'}
-                            </span>
-                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
-                              ✓ Auto-Filled
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-slate-600 font-medium mt-0.5 line-clamp-2">
-                            {addressLine || locationAddress || 'Exact ground location coordinates pinned'}
-                          </p>
-                          <div className="flex items-center gap-3 mt-1.5 text-[10px] text-slate-500 font-mono">
-                            <span>📍 GPS: {groundLat.toFixed(5)}, {groundLng.toFixed(5)}</span>
-                            {pincode && <span className="text-emerald-700 font-bold">PIN: {pincode}</span>}
-                          </div>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => setIsMapPickerOpen(true)}
-                        className="w-full sm:w-auto px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-bold rounded-xl flex items-center justify-center space-x-1.5 transition-all shadow-sm flex-shrink-0 cursor-pointer"
-                      >
-                        <Map className="w-3.5 h-3.5" />
-                        <span>Change Pin on Map</span>
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  /* State B: Not Pinned Yet (Clear CTA with Auto-fill info) */
-                  <div className="p-3.5 sm:p-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
-                      <div className="flex items-start space-x-3">
-                        <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-600 text-white flex items-center justify-center flex-shrink-0 shadow-md shadow-emerald-600/20">
-                          <Map className="w-5 h-5" />
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-extrabold text-slate-900">
-                              Map par Location Select Karein
-                            </span>
-                            <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-[#ff6813]/10 text-[#ff6813] border border-[#ff6813]/20">
-                              ⭐ Recommended
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-slate-500 mt-0.5 font-medium leading-relaxed">
-                            Map par 1-tap se <strong className="text-slate-700">Address, Locality, Pincode & GPS</strong> apne aap auto-fill ho jayenge.
-                          </p>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => setIsMapPickerOpen(true)}
-                        className="w-full sm:w-auto px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 active:scale-95 text-white text-xs font-black rounded-xl flex items-center justify-center space-x-2 transition-all shadow-md shadow-emerald-600/20 flex-shrink-0 cursor-pointer"
-                      >
-                        <MapPin className="w-4 h-4" />
-                        <span>Choose on Map</span>
-                        <ChevronRight className="w-3.5 h-3.5 ml-0.5" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Informational Divider / Manual Edit Notice */}
-              <div className="relative flex items-center py-0.5">
-                <div className="flex-grow border-t border-slate-200"></div>
-                <span className="flex-shrink mx-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider bg-slate-50 px-2.5 py-0.5 rounded-full border border-slate-200">
-                  {locationPinned ? 'Address Fields (Auto-filled / Editable)' : 'Address Fields (Manual Entry)'}
-                </span>
-                <div className="flex-grow border-t border-slate-200"></div>
-              </div>
-
-              {/* 2. STRUCTURED ADDRESS FIELDS (Auto-filled or manual) */}
+              {/* 2. ESSENTIAL ADDRESS FIELDS (Area & Street Address) */}
               <div className="space-y-3.5">
                 
                 {/* Surat Area / Locality Dropdown with Global Catalog */}
                 <div className="space-y-1.5" ref={localityDropdownRef}>
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-slate-900">
-                      Surat Area / Locality * <span className="text-[10px] font-normal text-slate-400">વિસ્તાર</span>
-                    </label>
-                    <span className="text-[10px] text-slate-400 font-medium">Global Catalog</span>
-                  </div>
+                  <label className="block text-xs font-bold text-slate-900">
+                    Surat Area / Locality *
+                  </label>
 
                   {/* Feedback Alert if added or already existed */}
                   {localityFeedback && (
@@ -1815,45 +1756,24 @@ export default function OwnerGroundRegistrationPage() {
 
                 {/* Full Street Address (Textarea) */}
                 <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-bold text-slate-900">
-                      Full Street Address & Landmark * <span className="text-[10px] font-normal text-slate-400">પૂરું સરનામું</span>
-                    </label>
-                    <span className="text-[10px] text-slate-400 font-medium">For player navigation & GPS</span>
-                  </div>
+                  <label className="block text-xs font-bold text-slate-900 mb-1">
+                    Street Address & Landmark *
+                  </label>
                   <textarea
                     rows={2}
                     value={addressLine}
                     onChange={(e) => setAddressLine(e.target.value)}
-                    placeholder="e.g. Near Sudama Chowk, Behind Shell Petrol Pump, Opposite Laxmi Residency..."
+                    placeholder="e.g. Near Sudama Chowk, Behind Shell Petrol Pump..."
                     className="w-full rounded-2xl border border-slate-200 bg-slate-50/50 p-3 text-xs font-medium text-slate-900 focus:outline-none focus:border-emerald-600 focus:bg-white transition-all resize-y min-h-[60px]"
                   />
                 </div>
 
-                {/* City & Pincode */}
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="col-span-2">
-                    <label className="block text-xs font-bold text-slate-900 mb-1">
-                      City <span className="text-[10px] font-normal text-slate-400">શહેર</span>
-                    </label>
-                    <div className="rounded-2xl border border-slate-200 bg-slate-100/80 px-3.5 py-2.5 text-xs font-bold text-slate-700 flex items-center justify-between">
-                      <span>Surat, Gujarat</span>
-                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">Fixed</span>
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-900 mb-1">
-                      Pincode <span className="text-[10px] font-normal text-slate-400">પિનકોડ</span>
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={6}
-                      value={pincode}
-                      onChange={(e) => setPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="394101"
-                      className="w-full rounded-2xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-emerald-600 focus:bg-white transition-all tracking-wider"
-                    />
-                  </div>
+                {/* City Info */}
+                <div className="flex items-center justify-between pt-0.5 text-[11px] font-semibold text-slate-500">
+                  <span>📍 Surat, Gujarat</span>
+                  {pincode && (
+                    <span className="text-emerald-700 font-bold">PIN: {pincode}</span>
+                  )}
                 </div>
               </div>
 
@@ -1951,6 +1871,7 @@ export default function OwnerGroundRegistrationPage() {
                   return;
                 }
                 setStep1Error(null);
+                handleSaveGround(true);
                 setCurrentStep(2);
               }}
               className={`${existingGround ? 'col-span-2' : 'col-span-3'} py-3.5 stitch-btn-orange text-xs flex items-center justify-center space-x-2 cursor-pointer shadow-md font-bold`}
@@ -1969,102 +1890,6 @@ export default function OwnerGroundRegistrationPage() {
       {currentStep === 2 && (
         <div className="space-y-4 animate-in fade-in duration-200">
           
-          {/* Turf Types & Pitches Architecture Tag Card */}
-          <div className="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3.5">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-              <div className="flex items-center space-x-2">
-                <div className="w-8 h-8 rounded-xl bg-emerald-50 text-[#065f46] flex items-center justify-center text-sm font-bold shadow-2xs">
-                  🏷️
-                </div>
-                <div>
-                  <h3 className="text-xs font-black text-slate-900 tracking-tight">Turf Types & Pitches Architecture</h3>
-                  <p className="text-[10px] text-slate-400">Tag મુજબ બોક્સ કાઉન્ટ નક્કી કરો (Auto-assigns Box 1, 2, 3..)</p>
-                </div>
-              </div>
-              <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black border border-emerald-200">
-                {pitches.length} {pitches.length === 1 ? 'Pitch' : 'Pitches'} Total
-              </span>
-            </div>
-
-            {/* Tags Grid with Real-Time Counter & Assigned Boxes */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {[
-                { type: 'THREE_SIXTY' as TurfType, title: '360° Turf Arena', icon: '🕸️', desc: 'Full Enclosed Netting' },
-                { type: 'OPEN' as TurfType, title: 'Open Sky Box', icon: '🌤️', desc: 'Natural Open Air Box' },
-                { type: 'CLOSED' as TurfType, title: 'Covered Roof Turf', icon: '🏠', desc: 'All-Weather Shed Turf' },
-              ].map((tag) => {
-                const typePitches = pitches.filter((p) => p.type === tag.type);
-                const count = typePitches.length;
-                
-                return (
-                  <div 
-                    key={tag.type} 
-                    className={`p-3 rounded-2xl border transition-all ${
-                      count > 0 
-                        ? 'bg-emerald-50/40 border-emerald-300 shadow-2xs' 
-                        : 'bg-slate-50/70 border-slate-200/80 opacity-85 hover:opacity-100'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-1 mb-2">
-                      <div className="flex items-center space-x-1.5">
-                        <span className="text-base">{tag.icon}</span>
-                        <div>
-                          <span className="text-xs font-black text-slate-900 block leading-tight">{tag.title}</span>
-                          <span className="text-[9px] text-slate-400">{tag.desc}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Stepper Count for this Tag */}
-                    <div className="flex items-center justify-between pt-1 border-t border-slate-200/60">
-                      <span className="text-[10px] font-bold text-slate-600">Pitches Count:</span>
-                      
-                      <div className="flex items-center space-x-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleUpdatePitchCountForType(tag.type, count - 1)}
-                          disabled={count === 0}
-                          className="w-6 h-6 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 disabled:opacity-30 disabled:cursor-not-allowed font-bold text-xs flex items-center justify-center transition-colors cursor-pointer"
-                          title="Remove 1 pitch"
-                        >
-                          -
-                        </button>
-
-                        <span className="w-7 text-center font-black text-xs text-slate-900">
-                          {count}
-                        </span>
-
-                        <button
-                          type="button"
-                          onClick={() => handleUpdatePitchCountForType(tag.type, count + 1)}
-                          className="w-6 h-6 rounded-lg bg-[#065f46] hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center shadow-2xs transition-colors cursor-pointer"
-                          title="Add 1 pitch"
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Assigned Boxes Chips */}
-                    {count > 0 && (
-                      <div className="mt-2 pt-1.5 border-t border-emerald-100 flex flex-wrap gap-1 items-center">
-                        <span className="text-[9px] text-emerald-800 font-bold">Assigned:</span>
-                        {typePitches.map((p) => (
-                          <span 
-                            key={p.id}
-                            className="px-1.5 py-0.2 rounded bg-white text-[9px] font-mono font-black text-emerald-900 border border-emerald-200 shadow-2xs"
-                          >
-                            {p.name}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
           {/* Multiple Pitch Selector Control Bar */}
           <div className="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
             {/* Header: Title + Count + Pinned Always-Visible Add Box Button */}
@@ -2398,15 +2223,29 @@ export default function OwnerGroundRegistrationPage() {
               </div>
 
               {/* Daytime Rate */}
-              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between">
-                <div className="flex items-center space-x-2.5">
-                  <Sun className="w-4 h-4 text-amber-500" />
-                  <div>
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                <div className="flex items-start space-x-2.5 min-w-0">
+                  <Sun className="w-4 h-4 text-amber-500 mt-0.5 flex-shrink-0" />
+                  <div className="min-w-0">
                     <div className="text-xs font-bold text-slate-900">Daytime Rate</div>
-                    <div className="text-[10px] text-slate-400">6:00 AM - 6:00 PM</div>
+                    <div className="flex items-center flex-wrap gap-1 mt-1">
+                      <input
+                        type="time"
+                        value={activePitch.dayStartTime || '06:00'}
+                        onChange={(e) => updateActivePitch({ dayStartTime: e.target.value })}
+                        className="px-1.5 py-0.5 rounded-md bg-white border border-slate-200 text-[10px] font-bold text-slate-700 focus:outline-none focus:border-emerald-500"
+                      />
+                      <span className="text-[10px] text-slate-400">to</span>
+                      <input
+                        type="time"
+                        value={activePitch.dayEndTime || '18:00'}
+                        onChange={(e) => updateActivePitch({ dayEndTime: e.target.value })}
+                        className="px-1.5 py-0.5 rounded-md bg-white border border-slate-200 text-[10px] font-bold text-slate-700 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
                   </div>
                 </div>
-                <div className="flex items-center space-x-1">
+                <div className="flex items-center space-x-1 flex-shrink-0">
                   <span className="text-sm font-black text-slate-900">₹</span>
                   <input
                     type="number"
@@ -2419,21 +2258,35 @@ export default function OwnerGroundRegistrationPage() {
               </div>
 
               {/* Night Rate (Highlighted with Orange Accent) */}
-              <div className="p-3 rounded-2xl bg-orange-50/70 border border-orange-200 flex items-center justify-between relative overflow-hidden">
+              <div className="p-3 rounded-2xl bg-orange-50/70 border border-orange-200 flex items-center justify-between gap-2 relative overflow-hidden">
                 <div className="absolute left-0 top-0 bottom-0 w-1.5 bg-[#ff6813]" />
-                <div className="flex items-center space-x-2.5">
-                  <Zap className="w-4 h-4 text-[#ff6813]" />
-                  <div>
-                    <div className="flex items-center space-x-1.5">
+                <div className="flex items-start space-x-2.5 min-w-0 pl-1">
+                  <Zap className="w-4 h-4 text-[#ff6813] mt-0.5 flex-shrink-0" />
+                  <div className="min-w-0">
+                    <div className="flex items-center flex-wrap gap-1.5">
                       <span className="text-xs font-bold text-slate-900">Night Rate</span>
                       <span className="px-1.5 py-0.2 rounded bg-orange-200 text-orange-900 text-[9px] font-bold">
                         રાત્રિ / ફ્લડલાઇટ
                       </span>
                     </div>
-                    <div className="text-[10px] text-slate-500">6:00 PM - 12:00 AM (Floodlights)</div>
+                    <div className="flex items-center flex-wrap gap-1 mt-1">
+                      <input
+                        type="time"
+                        value={activePitch.nightStartTime || '18:00'}
+                        onChange={(e) => updateActivePitch({ nightStartTime: e.target.value })}
+                        className="px-1.5 py-0.5 rounded-md bg-white border border-orange-200 text-[10px] font-bold text-slate-700 focus:outline-none focus:border-[#ff6813]"
+                      />
+                      <span className="text-[10px] text-slate-500">to</span>
+                      <input
+                        type="time"
+                        value={activePitch.nightEndTime || '00:00'}
+                        onChange={(e) => updateActivePitch({ nightEndTime: e.target.value })}
+                        className="px-1.5 py-0.5 rounded-md bg-white border border-orange-200 text-[10px] font-bold text-slate-700 focus:outline-none focus:border-[#ff6813]"
+                      />
+                    </div>
                   </div>
                 </div>
-                <div className="flex items-center space-x-1">
+                <div className="flex items-center space-x-1 flex-shrink-0">
                   <span className="text-sm font-black text-[#ff6813]">₹</span>
                   <input
                     type="number"
@@ -2446,15 +2299,32 @@ export default function OwnerGroundRegistrationPage() {
               </div>
 
               {/* Weekend Rate */}
-              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between">
-                <div className="flex items-center space-x-2.5">
-                  <Calendar className="w-4 h-4 text-blue-500" />
-                  <div>
-                    <div className="text-xs font-bold text-slate-900">Weekend Rate</div>
-                    <div className="text-[10px] text-slate-400">શનિ & રવિ (Sat & Sun)</div>
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                <div className="flex items-start space-x-2.5 min-w-0">
+                  <Calendar className="w-4 h-4 text-blue-500 mt-0.5 flex-shrink-0" />
+                  <div className="min-w-0">
+                    <div className="flex items-center flex-wrap gap-1.5">
+                      <span className="text-xs font-bold text-slate-900">Weekend Rate</span>
+                      <span className="text-[10px] text-slate-400">(Sat & Sun)</span>
+                    </div>
+                    <div className="flex items-center flex-wrap gap-1 mt-1">
+                      <input
+                        type="time"
+                        value={activePitch.weekendStartTime || openTime || '06:00'}
+                        onChange={(e) => updateActivePitch({ weekendStartTime: e.target.value })}
+                        className="px-1.5 py-0.5 rounded-md bg-white border border-slate-200 text-[10px] font-bold text-slate-700 focus:outline-none focus:border-blue-500"
+                      />
+                      <span className="text-[10px] text-slate-400">to</span>
+                      <input
+                        type="time"
+                        value={activePitch.weekendEndTime || closeTime || '02:00'}
+                        onChange={(e) => updateActivePitch({ weekendEndTime: e.target.value })}
+                        className="px-1.5 py-0.5 rounded-md bg-white border border-slate-200 text-[10px] font-bold text-slate-700 focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
                   </div>
                 </div>
-                <div className="flex items-center space-x-1">
+                <div className="flex items-center space-x-1 flex-shrink-0">
                   <span className="text-sm font-black text-slate-900">₹</span>
                   <input
                     type="number"
@@ -2552,7 +2422,10 @@ export default function OwnerGroundRegistrationPage() {
 
             <button
               type="button"
-              onClick={() => setCurrentStep(3)}
+              onClick={() => {
+                handleSaveGround(true);
+                setCurrentStep(3);
+              }}
               className="col-span-2 py-3.5 stitch-btn-orange text-xs flex items-center justify-center space-x-2 cursor-pointer shadow-md font-bold"
             >
               <span>Save & Next: Facility</span>
@@ -2656,7 +2529,7 @@ export default function OwnerGroundRegistrationPage() {
               }}
               className="col-span-2 py-3.5 stitch-btn-orange text-xs flex items-center justify-center space-x-2 cursor-pointer shadow-md font-bold"
             >
-              <span>Save & Next: Photos</span>
+              <span>Save & Next: Photos & Policy</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -2675,8 +2548,8 @@ export default function OwnerGroundRegistrationPage() {
                   📷
                 </div>
                 <div>
-                  <h3 className="text-sm font-black text-slate-900">Ground & Pitch Photos</h3>
-                  <p className="text-[10px] text-slate-400">ટર્ફના ફોટા અપલોડ કરો (Max 12 Photos)</p>
+                  <h3 className="text-sm font-black text-slate-900">Photos & Refund Policy</h3>
+                  <p className="text-[10px] text-slate-400">ટર્ફના ફોટા અપલોડ કરો અને રદ કરવાની નીતિ સેટ કરો</p>
                 </div>
               </div>
               <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
@@ -2869,6 +2742,160 @@ export default function OwnerGroundRegistrationPage() {
 
           </div>
 
+          {/* Cancellation & Refund Policy Toggle + Presets */}
+          <div className="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center space-x-2.5">
+                <div className="w-8 h-8 rounded-xl bg-emerald-50 text-[#065f46] flex items-center justify-center text-sm">
+                  🛡️
+                </div>
+                <div>
+                  <h3 className="text-xs sm:text-sm font-black text-slate-900">Cancellation & Refund Policy</h3>
+                  <p className="text-[10px] text-slate-500">
+                    {isRefundPolicyEnabled
+                      ? 'Players receive a partial refund based on cancellation time.'
+                      : 'No refund policy enabled (bookings are non-refundable).'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !isRefundPolicyEnabled;
+                  setIsRefundPolicyEnabled(next);
+                  if (next) {
+                    if (!refundTiers.some((t) => t.refundPercent > 0)) {
+                      setRefundTiers(REFUND_PRESETS[0].tiers);
+                    }
+                  } else {
+                    setRefundTiers([{ hoursBefore: 0, refundPercent: 0 }]);
+                  }
+                }}
+                className={`w-12 h-6 rounded-full transition-colors relative flex items-center p-0.5 flex-shrink-0 cursor-pointer ${
+                  isRefundPolicyEnabled ? 'bg-[#065f46]' : 'bg-slate-300'
+                }`}
+                aria-label="Toggle Cancellation & Refund Policy"
+              >
+                <div
+                  className={`w-5 h-5 rounded-full bg-white shadow-md transform transition-transform ${
+                    isRefundPolicyEnabled ? 'translate-x-6' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {isRefundPolicyEnabled && (
+              <div className="space-y-3 pt-2 border-t border-slate-100">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {REFUND_PRESETS.map((preset) => {
+                    const isSelected = !showCustomRefundEditor && activeRefundPreset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          setShowCustomRefundEditor(false);
+                          handleApplyRefundPreset(preset.tiers);
+                        }}
+                        className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                          isSelected
+                            ? 'border-[#065f46] bg-emerald-50/70 ring-1 ring-emerald-500 shadow-xs'
+                            : 'border-slate-200 bg-slate-50/60 hover:bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 mb-1">
+                          <span className="text-xs font-black text-slate-900">{preset.name}</span>
+                          {isSelected && <Check className="w-3.5 h-3.5 text-emerald-700 stroke-[3] flex-shrink-0" />}
+                        </div>
+                        <p className="text-[10px] text-slate-500 leading-snug">{preset.description}</p>
+                      </button>
+                    );
+                  })}
+
+                  {/* 4th Option: Custom Policy Card */}
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomRefundEditor(true)}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      showCustomRefundEditor || activeRefundPreset === 'custom'
+                        ? 'border-[#ff6813] bg-orange-50/70 ring-1 ring-[#ff6813] shadow-xs'
+                        : 'border-slate-200 bg-slate-50/60 hover:bg-white hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <span className="text-xs font-black text-slate-900 flex items-center gap-1">
+                        <Sliders className="w-3.5 h-3.5 text-[#ff6813]" />
+                        <span>Custom Policy</span>
+                      </span>
+                      {(showCustomRefundEditor || activeRefundPreset === 'custom') && (
+                        <Check className="w-3.5 h-3.5 text-[#ff6813] stroke-[3] flex-shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-[10px] text-slate-500 leading-snug">
+                      Set your own cancellation hours & refund percentage
+                    </p>
+                  </button>
+                </div>
+
+                {/* Custom Tier Editor (Only shown when Custom Policy is selected) */}
+                {(showCustomRefundEditor || activeRefundPreset === 'custom') && (
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-slate-800">Your Custom Refund Rules</span>
+                      <button
+                        type="button"
+                        onClick={handleAddRefundTier}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold flex items-center space-x-1 cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Add Rule</span>
+                      </button>
+                    </div>
+
+                    <div className="space-y-2">
+                      {refundTiers.map((tier, idx) => (
+                        <div key={idx} className="flex items-center justify-between gap-2 bg-white p-2.5 rounded-xl border border-slate-200">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600 font-medium">
+                            <span>If cancelled</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={72}
+                              value={tier.hoursBefore}
+                              onChange={(e) => handleUpdateTierHours(idx, Math.max(0, Number(e.target.value)))}
+                              className="w-12 text-xs font-bold text-slate-900 bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-1 text-center focus:outline-none focus:border-emerald-600"
+                            />
+                            <span>+ hrs before → Refund</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={tier.refundPercent}
+                              onChange={(e) => handleUpdateTierPercent(idx, Math.min(100, Math.max(0, Number(e.target.value))))}
+                              className="w-12 text-xs font-bold text-emerald-800 bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-1 text-center focus:outline-none focus:border-emerald-600"
+                            />
+                            <span>%</span>
+                          </div>
+                          {refundTiers.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveRefundTier(idx)}
+                              className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 transition-colors cursor-pointer flex-shrink-0"
+                              title="Remove rule"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Action Row */}
           <div className="grid grid-cols-3 gap-2 pt-2">
             <button
@@ -2882,10 +2909,13 @@ export default function OwnerGroundRegistrationPage() {
 
             <button
               type="button"
-              onClick={() => setCurrentStep(5)}
+              onClick={() => {
+                handleSaveGround(true);
+                setCurrentStep(5);
+              }}
               className="col-span-2 py-3.5 stitch-btn-orange text-xs flex items-center justify-center space-x-2 cursor-pointer shadow-md font-bold"
             >
-              <span>Save & Next: UPI Payout</span>
+              <span>Save & Next: Review</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -2894,511 +2924,16 @@ export default function OwnerGroundRegistrationPage() {
       )}
 
       {/* =================================================================== */}
-      {/* STEP 5: UPI PAYMENT & ADVANCE SETTINGS (Only fields for Step 5) */}
+      {/* STEP 5: FINAL REVIEW & ONBOARDING (FULL DATA VERIFICATION & SAVE)   */}
       {/* =================================================================== */}
       {currentStep === 5 && (
-        <div className="space-y-4 animate-in fade-in duration-200">
-          
-          <div className="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-4">
-            
-            <div className="flex items-center space-x-2">
-              <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center text-sm">
-                💳
-              </div>
-              <div>
-                <h3 className="text-sm font-black text-slate-900">Direct-to-Owner UPI Settlement</h3>
-                <p className="text-[10px] text-slate-400">એડવાન્સ પેમેન્ટ અને UPI સેટિંગ્સ</p>
-              </div>
-            </div>
-
-            {/* Advance Payment Toggle */}
-            <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-100 flex items-center justify-between">
-              <div>
-                <div className="text-xs font-bold text-slate-900">Require Advance via UPI</div>
-                <div className="text-[10px] text-slate-500">નો-શો બચાવવા માટે એડવાન્સ જરૂરી છે (Recommended)</div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setRequireAdvance(!requireAdvance)}
-                className={`w-12 h-6 rounded-full transition-colors relative flex items-center p-0.5 ${
-                  requireAdvance ? 'bg-[#065f46]' : 'bg-slate-300'
-                }`}
-              >
-                <div
-                  className={`w-5 h-5 rounded-full bg-white shadow-md transform transition-transform ${
-                    requireAdvance ? 'translate-x-6' : 'translate-x-0'
-                  }`}
-                />
-              </button>
-            </div>
-
-            {/* Advance Percentage Selector */}
-            {requireAdvance && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-900">Minimum Advance Required</label>
-                  <span className="text-[10px] text-slate-400">કેટલા ટકા એડવાન્સ?</span>
-                </div>
-
-                <div className="grid grid-cols-4 gap-2">
-                  {[
-                    { val: '20', label: '20%', sub: `₹${Math.round((parseInt(pitches[0]?.primeRate || '900') * 20)/100)}/slot` },
-                    { val: '30', label: '30%', sub: '★ Best', isRec: true },
-                    { val: '50', label: '50%', sub: `₹${Math.round((parseInt(pitches[0]?.primeRate || '900') * 50)/100)}/slot` },
-                    { val: '100', label: '100%', sub: 'Full Pay' },
-                  ].map((adv) => {
-                    const isSelected = advancePercent === adv.val && !isCustomAdvance;
-                    return (
-                      <button
-                        key={adv.val}
-                        type="button"
-                        onClick={() => {
-                          setAdvancePercent(adv.val);
-                          setIsCustomAdvance(false);
-                        }}
-                        className={`p-2.5 rounded-2xl border text-center transition-all cursor-pointer ${
-                          isSelected
-                            ? 'bg-[#065f46] text-white border-[#065f46] shadow-sm'
-                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        <div className="text-xs font-black">{adv.label}</div>
-                        <div className={`text-[9px] mt-0.5 ${isSelected ? 'text-emerald-200 font-bold' : 'text-slate-500'}`}>
-                          {adv.sub}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Custom Advance Toggle */}
-                <div className="flex items-center justify-between pt-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setIsCustomAdvance(!isCustomAdvance)}
-                    className="text-[11px] font-bold text-emerald-700 hover:underline flex items-center space-x-1 cursor-pointer"
-                  >
-                    <span>{isCustomAdvance ? '✓ Using Custom Percentage' : '+ Custom Advance % (બીજા ટકા સેટ કરો)'}</span>
-                  </button>
-                  {isCustomAdvance && (
-                    <div className="flex items-center space-x-1.5">
-                      <input
-                        type="number"
-                        min="5"
-                        max="100"
-                        value={advancePercent}
-                        onChange={(e) => setAdvancePercent(e.target.value)}
-                        placeholder="e.g. 40"
-                        className="w-16 rounded-xl border border-slate-300 bg-white px-2 py-1 text-xs font-black text-center text-slate-900 focus:outline-none focus:border-emerald-600"
-                      />
-                      <span className="text-xs font-bold text-slate-700">%</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Payout UPI ID */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-slate-900 flex items-center space-x-1">
-                  <span>Payout UPI ID (Instant Ground Settlement)</span>
-                  <span className="text-rose-500">*</span>
-                </label>
-                <span className="text-[10px] text-slate-400">તમારો UPI ID (GPay / PhonePe / Paytm)</span>
-              </div>
-
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                  <span className="text-sm">📱</span>
-                </div>
-                <input
-                  type="text"
-                  value={upiId}
-                  onChange={(e) => setUpiId(e.target.value.toLowerCase().trim())}
-                  placeholder="e.g. kingscricket@okaxis or 98980XXXXX@paytm"
-                  className={`w-full rounded-2xl pl-10 pr-28 py-3 text-xs font-bold text-slate-900 border transition-all ${
-                    isUpiValid
-                      ? 'bg-white border-emerald-500 focus:ring-2 focus:ring-emerald-500/20'
-                      : upiId.length > 0
-                      ? 'bg-white border-amber-400 focus:ring-2 focus:ring-amber-400/20'
-                      : 'bg-slate-50 border-slate-200 focus:bg-white focus:border-emerald-600'
-                  }`}
-                />
-                
-                {/* Real-time Status Badge inside Input */}
-                <div className="absolute inset-y-0 right-2 flex items-center space-x-1">
-                  {upiId && (
-                    <button
-                      type="button"
-                      onClick={() => setUpiId('')}
-                      className="w-5 h-5 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-600 flex items-center justify-center text-[10px] transition-colors cursor-pointer mr-1"
-                      title="Clear input"
-                    >
-                      ✕
-                    </button>
-                  )}
-                  {isUpiValid ? (
-                    <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 text-[10px] font-bold flex items-center space-x-1">
-                      <Check className="w-3 h-3 text-emerald-600 stroke-[3]" />
-                      <span>Valid UPI</span>
-                    </span>
-                  ) : upiId.length > 0 ? (
-                    <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-800 text-[10px] font-bold">
-                      Add @bank
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-
-              {/* Quick UPI Handle Helper Chips */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                <span className="text-[10px] font-semibold text-slate-400">Quick Handles:</span>
-                {['@okaxis', '@okhdfcbank', '@oksbi', '@paytm', '@ybl', '@icici', '@ibl'].map((handle) => (
-                  <button
-                    key={handle}
-                    type="button"
-                    onClick={() => handleSelectUpiHandle(handle)}
-                    className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
-                      upiId.endsWith(handle)
-                        ? 'bg-emerald-600 text-white shadow-xs'
-                        : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
-                    }`}
-                  >
-                    {handle}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Account Holder / Business Name */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label className="block text-xs font-bold text-slate-900">
-                  Account Holder / Business Name <span className="text-rose-500">*</span>
-                </label>
-                <span className="text-[10px] text-slate-400">ખાતાધારક / પેઢીનું નામ</span>
-              </div>
-              <input
-                type="text"
-                value={upiName}
-                onChange={(e) => setUpiName(e.target.value)}
-                placeholder="e.g. Kings Box Cricket LLP or Ramesh Patel"
-                className="w-full rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20 transition-all"
-              />
-              <p className="text-[10px] text-slate-400">
-                This exact name will be displayed to players on Google Pay, PhonePe, Paytm before they tap pay.
-              </p>
-            </div>
-
-            {/* Live QR Preview Toggle Bar */}
-            <div className="p-3 rounded-2xl bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-100 flex items-center justify-between">
-              <div className="flex items-center space-x-2.5">
-                <div className="w-8 h-8 rounded-xl bg-[#065f46] text-white flex items-center justify-center font-bold text-xs shadow-xs">
-                  <QrCode className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="text-xs font-bold text-slate-900">Customer UPI QR Preview</div>
-                  <div className="text-[10px] text-slate-500">Live preview of QR players will scan</div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowUpiQrPreview(!showUpiQrPreview)}
-                className="px-3 py-1.5 rounded-xl bg-white border border-emerald-200 text-emerald-800 text-xs font-bold hover:bg-emerald-50 transition-all cursor-pointer shadow-xs flex items-center space-x-1"
-              >
-                <span>{showUpiQrPreview ? 'Hide QR' : 'Test QR Code'}</span>
-                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showUpiQrPreview ? 'rotate-180' : ''}`} />
-              </button>
-            </div>
-
-            {/* Live QR Code Preview Panel */}
-            {showUpiQrPreview && (
-              <div className="p-4 rounded-3xl bg-slate-900 text-white space-y-3 animate-in fade-in duration-200">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                  <div className="flex items-center space-x-2">
-                    <span className="text-base">📱</span>
-                    <div>
-                      <div className="text-xs font-bold text-white">Live Payment QR Preview</div>
-                      <div className="text-[10px] text-slate-400">Scan with any UPI App to verify account</div>
-                    </div>
-                  </div>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
-                    Direct Payout
-                  </span>
-                </div>
-
-                <div className="flex flex-col sm:flex-row items-center gap-4 py-1">
-                  <div className="w-36 h-36 rounded-2xl bg-white p-2 flex items-center justify-center shadow-lg flex-shrink-0">
-                    {isUpiValid ? (
-                      <img
-                        src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(`upi://pay?pa=${upiId}&pn=${upiName || groundName}&cu=INR`)}`}
-                        alt="UPI QR Code"
-                        className="w-full h-full object-contain"
-                      />
-                    ) : (
-                      <div className="text-center p-2 text-slate-400 text-[10px]">
-                        Please enter valid UPI ID
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="space-y-2 text-xs flex-1 w-full">
-                    <div>
-                      <span className="text-[10px] text-slate-400 block">Payee Name (ખાતાધારક)</span>
-                      <span className="font-bold text-white text-sm">{upiName || groundName || 'Ground Owner'}</span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 block">Payout UPI ID</span>
-                      <div className="flex items-center space-x-2 mt-0.5">
-                        <code className="font-mono text-emerald-400 font-bold bg-slate-800 px-2.5 py-1 rounded-lg text-xs break-all">
-                          {upiId || 'Not specified'}
-                        </code>
-                        {upiId && (
-                          <button
-                            type="button"
-                            onClick={handleCopyUpi}
-                            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[10px] font-bold flex items-center space-x-1 cursor-pointer transition-colors"
-                          >
-                            <Copy className="w-3 h-3" />
-                            <span>{copiedUpi ? 'Copied!' : 'Copy'}</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <div className="pt-1 text-[10px] text-slate-400 leading-tight">
-                      ⚡ 100% direct bank settlement. Funds transfer immediately to your bank account with zero middleman fee.
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Player Cancellation & Refund Policy (Fully Configurable) */}
-            <div className="pt-3 border-t border-slate-100 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-2">
-                  <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center text-sm font-bold shadow-xs">
-                    ⚖️
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-black text-slate-900">Player Cancellation & Refund Policy</h4>
-                    <p className="text-[10px] text-slate-400">ખેલાડી રદ કરે ત્યારે એડવાન્સ રિફંડના નિયમો</p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowCustomRefundEditor(!showCustomRefundEditor)}
-                  className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all flex items-center space-x-1 cursor-pointer ${
-                    showCustomRefundEditor || activeRefundPreset === 'custom'
-                      ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
-                  }`}
-                >
-                  <Sliders className="w-3 h-3" />
-                  <span>{showCustomRefundEditor ? 'Done Editing' : 'Customize Tiers'}</span>
-                </button>
-              </div>
-
-              {/* 4 Policy Presets */}
-              <div className="grid grid-cols-2 gap-2">
-                {REFUND_PRESETS.map((preset) => {
-                  const isActive = activeRefundPreset === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => handleApplyRefundPreset(preset.tiers)}
-                      className={`p-3 rounded-2xl border text-left transition-all cursor-pointer relative ${
-                        isActive
-                          ? 'bg-emerald-50/80 border-emerald-600 shadow-sm ring-1 ring-emerald-600/30'
-                          : 'bg-white border-slate-200 hover:bg-slate-50/80'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-0.5">
-                        <span className={`text-xs font-bold ${isActive ? 'text-emerald-950 font-black' : 'text-slate-900'}`}>
-                          {preset.name}
-                        </span>
-                        {isActive && (
-                          <span className="w-4 h-4 rounded-full bg-emerald-600 text-white flex items-center justify-center">
-                            <Check className="w-2.5 h-2.5 stroke-[3]" />
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[10px] text-slate-500 font-medium mb-1">
-                        {preset.guj}
-                      </div>
-                      <div className={`text-[9px] line-clamp-2 leading-tight ${isActive ? 'text-emerald-800 font-semibold' : 'text-slate-400'}`}>
-                        {preset.description}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Custom Tier Editor (Accordion or when Custom Preset Active) */}
-              {(showCustomRefundEditor || activeRefundPreset === 'custom') && (
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 animate-in fade-in duration-150">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-xs font-bold text-slate-900">Custom Refund Tier Rules</span>
-                      <p className="text-[10px] text-slate-500">Add or edit hours and refund percentages</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleAddRefundTier}
-                      className="px-2.5 py-1 rounded-xl bg-[#065f46] hover:bg-[#044e3a] text-white text-[10px] font-bold transition-all flex items-center space-x-1 cursor-pointer shadow-xs"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>Add Tier</span>
-                    </button>
-                  </div>
-
-                  <div className="space-y-2">
-                    {refundTiers.map((tier, idx) => (
-                      <div
-                        key={idx}
-                        className="p-2.5 rounded-xl bg-white border border-slate-200 flex flex-wrap items-center justify-between gap-2 shadow-xs"
-                      >
-                        {/* Hours Condition */}
-                        <div className="flex items-center space-x-2">
-                          <span className="text-[10px] font-bold text-slate-400 w-4">#{idx + 1}</span>
-                          {tier.hoursBefore > 0 ? (
-                            <div className="flex items-center space-x-1.5 text-xs text-slate-700">
-                              <span className="text-[11px] font-medium text-slate-500">Cancel &gt;</span>
-                              <select
-                                value={tier.hoursBefore}
-                                onChange={(e) => handleUpdateTierHours(idx, Number(e.target.value))}
-                                className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-bold text-slate-900 focus:outline-none focus:border-emerald-600"
-                              >
-                                {[48, 36, 24, 18, 12, 8, 6, 4, 3, 2, 1].map((h) => (
-                                  <option key={h} value={h}>{h} Hours Before</option>
-                                ))}
-                              </select>
-                            </div>
-                          ) : (
-                            <div className="text-xs font-bold text-slate-700">
-                              <span>Under {refundTiers[idx - 1]?.hoursBefore || 1} hr / No-show:</span>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Refund Percent & Actions */}
-                        <div className="flex items-center space-x-2">
-                          <div className="flex items-center space-x-1 text-xs">
-                            <span className="text-[11px] text-slate-500">Refund:</span>
-                            <select
-                              value={tier.refundPercent}
-                              onChange={(e) => handleUpdateTierPercent(idx, Number(e.target.value))}
-                              className={`rounded-lg border px-2 py-1 text-xs font-bold focus:outline-none ${
-                                tier.refundPercent >= 50
-                                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                                  : tier.refundPercent > 0
-                                  ? 'bg-amber-50 border-amber-300 text-amber-800'
-                                  : 'bg-rose-50 border-rose-300 text-rose-700'
-                              }`}
-                            >
-                              {[100, 90, 80, 75, 60, 50, 40, 30, 25, 20, 15, 10, 5, 0].map((p) => (
-                                <option key={p} value={p}>{p}% Refund</option>
-                              ))}
-                            </select>
-                          </div>
-
-                          {refundTiers.length > 1 && tier.hoursBefore !== 0 && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveRefundTier(idx)}
-                              className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                              title="Delete tier"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Dynamic Live Policy Summary (Always Visible & Calculated) */}
-              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                <div className="flex items-center justify-between text-xs font-bold text-slate-800">
-                  <span>Current Applied Refund Breakdown</span>
-                  <span className="text-[10px] text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                    Live Policy
-                  </span>
-                </div>
-
-                <div className="space-y-1.5 text-xs">
-                  {refundTiers.map((tier, idx) => {
-                    const hoursLabel = tier.hoursBefore > 0
-                      ? (idx === 0 ? `Cancel ${tier.hoursBefore}+ hours before match:` : `Cancel ${tier.hoursBefore} to ${refundTiers[idx - 1]?.hoursBefore} hours before:`)
-                      : `Under ${refundTiers[idx - 1]?.hoursBefore || 1} hour / No-show:`;
-                    
-                    return (
-                      <div key={idx} className="flex justify-between items-center text-slate-700">
-                        <span>{hoursLabel}</span>
-                        <strong className={
-                          tier.refundPercent >= 50
-                            ? 'text-emerald-700'
-                            : tier.refundPercent > 0
-                            ? 'text-amber-700'
-                            : 'text-rose-600'
-                        }>
-                          {tier.refundPercent > 0 ? `${tier.refundPercent}% Refund` : '0% (No Refund)'}
-                        </strong>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center space-x-1.5 text-[10px] text-slate-500">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
-              <span>Payments go directly to your bank account via UPI deep links and QR codes. Zero gateway middleman fee!</span>
-            </div>
-
-          </div>
-
-          {/* Action Row */}
-          <div className="grid grid-cols-3 gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setCurrentStep(4)}
-              className="py-3.5 rounded-2xl bg-white border border-slate-200 text-slate-700 font-bold text-xs text-center flex items-center justify-center space-x-1 hover:bg-slate-50 cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back: Photos</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCurrentStep(6)}
-              className="col-span-2 py-3.5 stitch-btn-orange text-xs flex items-center justify-center space-x-2 cursor-pointer shadow-md font-bold"
-            >
-              <span>Next: Final Review</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
-
-        </div>
-      )}
-
-      {/* =================================================================== */}
-      {/* STEP 6: FINAL REVIEW & ONBOARDING (FULL DATA VERIFICATION & SAVE)   */}
-      {/* =================================================================== */}
-      {currentStep === 6 && (
         <div className="space-y-4 animate-in fade-in duration-200">
           
           {/* Welcome / Verification Header */}
           <div className="p-4 rounded-3xl bg-gradient-to-r from-emerald-800 to-[#065f46] text-white shadow-md space-y-1.5">
             <div className="flex items-center space-x-2 text-xs font-bold text-emerald-200">
               <Sparkles className="w-4 h-4 text-amber-300" />
-              <span>Step 6: Final Review & Onboarding</span>
+              <span>Step 5: Final Review & Onboarding</span>
             </div>
             <h2 className="text-sm font-black">
               તમારી ગ્રાઉન્ડ વિગતો ચકાસો અને ઓનબોર્ડિંગ પૂર્ણ કરો
@@ -3568,7 +3103,7 @@ export default function OwnerGroundRegistrationPage() {
               <div className="flex items-center space-x-2">
                 <span className="text-base">📷</span>
                 <div>
-                  <h3 className="text-xs font-black text-slate-900">4. Photos & Showcase</h3>
+                  <h3 className="text-xs font-black text-slate-900">4. Photos & Policy</h3>
                   <p className="text-[10px] text-slate-400">{galleryImages.length} Photos Uploaded</p>
                 </div>
               </div>
@@ -3592,49 +3127,44 @@ export default function OwnerGroundRegistrationPage() {
             {galleryImages.length > 3 && (
               <p className="text-[10px] text-slate-400 text-center">+{galleryImages.length - 3} more photos</p>
             )}
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
+              <span className="text-slate-500 text-[11px]">Refund Policy:</span>
+              <span className="font-bold text-slate-800 text-[11px] text-right">
+                {!isRefundPolicyEnabled || (refundTiers.length === 1 && refundTiers[0].refundPercent === 0)
+                  ? 'Disabled (Non-Refundable)'
+                  : refundTiers.map((t) => `${t.hoursBefore > 0 ? `${t.hoursBefore}h+` : '<1h'}: ${t.refundPercent}%`).join(' • ')}
+              </span>
+            </div>
           </div>
 
-          {/* Section 5 Review: UPI & Payout */}
+          {/* Section 5 Review: UPI & Payout (Managed in Profile) */}
           <div className="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
               <div className="flex items-center space-x-2">
                 <span className="text-base">💳</span>
                 <div>
-                  <h3 className="text-xs font-black text-slate-900">5. UPI Payout & Policy</h3>
-                  <p className="text-[10px] text-slate-400">ડાયરેક્ટ બેંક એકાઉન્ટ UPI</p>
+                  <h3 className="text-xs font-black text-slate-900">UPI Settlement & Payout</h3>
+                  <p className="text-[10px] text-slate-400">Managed from your Owner Profile</p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setCurrentStep(5)}
+              <Link
+                href="/profile"
                 className="px-2.5 py-1 rounded-xl bg-slate-50 hover:bg-slate-100 text-[#065f46] font-bold text-xs flex items-center space-x-1 border border-slate-200 transition-colors cursor-pointer"
               >
                 <Edit3 className="w-3 h-3" />
-                <span>Edit</span>
-              </button>
+                <span>Manage in Profile</span>
+              </Link>
             </div>
 
             <div className="space-y-1.5 text-xs">
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 text-[11px]">UPI ID:</span>
-                <span className="font-bold text-emerald-800 font-mono">{upiId || 'Not Set'}</span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-slate-500 text-[11px]">Payee / Firm Name:</span>
-                <span className="font-bold text-slate-900">{upiName || groundName}</span>
+                <span className="font-bold text-emerald-800 font-mono">{existingGround?.paymentSettings?.upiId || upiId || 'Set in Profile'}</span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 text-[11px]">Booking Advance:</span>
                 <span className="font-bold text-[#ff6813]">
-                  {requireAdvance ? `${advancePercent}% Advance Required` : 'Full Pay at Venue'}
-                </span>
-              </div>
-              <div className="flex justify-between items-start pt-1.5 border-t border-slate-100">
-                <span className="text-slate-500 text-[11px]">Refund Policy:</span>
-                <span className="font-bold text-slate-800 text-[11px] text-right">
-                  {refundTiers.length === 1 && refundTiers[0].refundPercent === 0
-                    ? '100% Non-Refundable'
-                    : refundTiers.map(t => `${t.hoursBefore > 0 ? `${t.hoursBefore}h+` : '<1h'}: ${t.refundPercent}%`).join(' • ')}
+                  {(existingGround?.paymentSettings?.advanceValue ?? (requireAdvance ? parseInt(advancePercent) || 30 : 0))}% Advance Required
                 </span>
               </div>
             </div>
@@ -3644,11 +3174,11 @@ export default function OwnerGroundRegistrationPage() {
           <div className="grid grid-cols-3 gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setCurrentStep(5)}
+              onClick={() => setCurrentStep(4)}
               className="py-3.5 rounded-2xl bg-white border border-slate-200 text-slate-700 font-bold text-xs text-center flex items-center justify-center space-x-1 hover:bg-slate-50 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back: UPI</span>
+              <span>Back: Photos</span>
             </button>
 
             <button

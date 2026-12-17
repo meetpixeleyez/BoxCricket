@@ -23,6 +23,7 @@ import {
   Filter
 } from 'lucide-react';
 import { Ground, Box, Booking } from '@/types';
+import { getSlotPriceForBox, getCurrentBoxPrice } from '@/lib/slotPricing';
 import { useApp } from '@/context/AppContext';
 import { formatTime12h, formatDateDisplay } from '@/lib/dateUtils';
 
@@ -84,7 +85,7 @@ export const OwnerSlotManagerView: React.FC<OwnerSlotManagerViewProps> = ({
   // Dynamic slot generation based on owner's configured operating hours (openTime, closeTime) and interval (slotMinutes)
   const timeSlots = useMemo(() => {
     // Determine schedule for selected date's day-of-week
-    const selectedD = new Date(selectedDate);
+    const selectedD = new Date(`${selectedDate}T00:00:00`);
     const dayOfWeek = selectedD.getDay(); // 0 = Sun, 1 = Mon ...
     const schedule = activeBox?.schedules?.find(s => s.dayOfWeek === dayOfWeek) || activeBox?.schedules?.[0];
 
@@ -130,20 +131,13 @@ export const OwnerSlotManagerView: React.FC<OwnerSlotManagerViewProps> = ({
       const label = `${formatTime12h(start24)} - ${formatTime12h(end24)}`;
       const slotId = `slot_${start24.replace(':', '')}_${end24.replace(':', '')}`;
 
-      // Adjust price for prime hours (e.g. 18:00 - 23:00 has floodlight lighting charge)
-      const slotHour = Math.floor(slotStart / 60) % 24;
-      let slotPrice = basePrice;
-      if (slotHour >= 18 && slotHour < 23) {
-        slotPrice = basePrice + 100;
-      } else if (slotHour >= 6 && slotHour < 8) {
-        slotPrice = Math.max(500, basePrice - 100);
-      }
+      const { price: slotPrice } = getSlotPriceForBox(activeBox, dayOfWeek, start24);
 
       generated.push({
         id: slotId,
         startTime: start24,
         endTime: end24,
-        price: slotPrice,
+        price: slotPrice || basePrice,
         label
       });
 
@@ -312,7 +306,7 @@ export const OwnerSlotManagerView: React.FC<OwnerSlotManagerViewProps> = ({
             >
               <span>{b.name}</span>
               <span className={`text-[10px] opacity-80 font-normal`}>
-                (₹{b.basePrice}/hr)
+                (₹{getCurrentBoxPrice(b)}/hr)
               </span>
             </button>
           ))}

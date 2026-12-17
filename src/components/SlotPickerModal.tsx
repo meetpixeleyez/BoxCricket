@@ -23,6 +23,16 @@ import {
 import { Ground, Box, TurfType } from '@/types';
 import { useApp } from '@/context/AppContext';
 import { formatSlotTimeRange } from '@/lib/dateUtils';
+import { getSlotPriceForBox } from '@/lib/slotPricing';
+
+const formatTime12h = (time24: string) => {
+  const [hStr, mStr] = time24.split(':');
+  let h = parseInt(hStr, 10);
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  h = h % 12;
+  if (h === 0) h = 12;
+  return `${String(h).padStart(2, '0')}:${mStr} ${ampm}`;
+};
 
 interface SlotPickerModalProps {
   isOpen: boolean;
@@ -84,6 +94,11 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
   // Payment Preference: 'ADVANCE' | 'FULL'
   const [paymentPreference, setPaymentPreference] = useState<'ADVANCE' | 'FULL'>('ADVANCE');
 
+  // Real-time PostgreSQL holds & bookings + lock state
+  const [remoteBookings, setRemoteBookings] = useState<any[]>([]);
+  const [isHoldingSlot, setIsHoldingSlot] = useState(false);
+  const [holdError, setHoldError] = useState<string | null>(null);
+
   // Next 7 Days generator with consistent local date strings (YYYY-MM-DD)
   const dates = useMemo(() => {
     const list = [];
@@ -104,6 +119,7 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
       const dayOfWeek = d.getDay();
       list.push({
         dateStr,
+        dayOfWeek,
         dayName: i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : days[dayOfWeek],
         dayNumber: d.getDate(),
         monthName: months[d.getMonth()],
@@ -118,13 +134,37 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
 
   const selectedDate = dates[selectedDateIndex] || dates[0];
 
+  const fetchLiveSlotBookings = async () => {
+    if (!isOpen || !activeBox?.id || !selectedDate?.dateStr) return;
+    try {
+      const res = await fetch(
+        `/api/bookings?boxId=${encodeURIComponent(activeBox.id)}&date=${encodeURIComponent(selectedDate.dateStr)}`
+      );
+      const data = await res.json();
+      if (data?.success && Array.isArray(data.bookings)) {
+        setRemoteBookings(data.bookings);
+      }
+    } catch (e) {}
+  };
+
+  useEffect(() => {
+    setHoldError(null);
+    fetchLiveSlotBookings();
+  }, [isOpen, activeBox?.id, selectedDate?.dateStr]);
+
   // Dynamic Full Day Slots generator for active box & selected date
   const slots: SlotItem[] = useMemo(() => {
-    const basePrice = activeBox?.basePrice || 800;
+    const schedule =
+      activeBox?.schedules?.find((s) => s.dayOfWeek === selectedDate.dayOfWeek) ||
+      activeBox?.schedules?.[0];
+    const openTimeStr = schedule?.openTime || '06:00';
+    const closeTimeStr = schedule?.closeTime || '01:00';
+    const intervalMinutes = activeBox?.slotMinutes || 60;
+    const slotPrice = schedule?.pricePerHour || activeBox?.basePrice || 800;
     const dateStr = selectedDate.dateStr;
 
     // Helper to check if slot time is in the past for today or past dates
-    const isSlotPastTime = (slotId: string, startTime: string) => {
+    const isSlotPastTime = (slotStartTotalMinutes: number) => {
       const now = new Date();
       const y = now.getFullYear();
       const m = String(now.getMonth() + 1).padStart(2, '0');
@@ -136,34 +176,31 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
 
       // Date is today - check current time in minutes
       const currentMinutes = now.getHours() * 60 + now.getMinutes();
-      const [sh, sm] = startTime.split(':').map(Number);
-      let slotStartMinutes = (sh || 0) * 60 + (sm || 0);
-
-      // Midnight end-of-day slot (00:00 - 01:00 AM) operates after 23:00 (11 PM)
-      if (slotId === 'slot_00_01' || (startTime === '00:00' && sh === 0)) {
-        slotStartMinutes = 24 * 60;
-      }
-
-      return slotStartMinutes <= currentMinutes;
+      return slotStartTotalMinutes <= currentMinutes;
     };
 
-    // Helper to check if slot is booked in live context state
+    // Helper to check if slot is booked/held in live DB or context state
     const isSlotBooked = (start: string, end: string) => {
-      // Check existing bookings in context
-      const hasBooking = bookings.some(b => 
+      const nowMs = Date.now();
+      const combinedBookings = [
+        ...remoteBookings.filter(
+          (rb) => rb.status !== 'HELD' || !rb.holdExpiresAt || new Date(rb.holdExpiresAt).getTime() > nowMs
+        ),
+        ...bookings,
+      ];
+
+      const matchingBooking = combinedBookings.find(b => 
         (b.boxId === activeBox.id || (b.groundId === ground.id && (b.boxName === activeBox.name || ground.boxes.length === 1))) && 
         b.date === dateStr && 
         b.status !== 'CANCELLED' &&
+        (b.status !== 'HELD' || !b.holdExpiresAt || new Date(b.holdExpiresAt).getTime() > nowMs) &&
         (start < b.endTime && end > b.startTime)
       );
-      if (hasBooking) {
-        const bInfo = bookings.find(b => 
-          (b.boxId === activeBox.id || (b.groundId === ground.id && (b.boxName === activeBox.name || ground.boxes.length === 1))) && 
-          b.date === dateStr &&
-          b.status !== 'CANCELLED' &&
-          (start < b.endTime && end > b.startTime)
-        );
-        return { isBooked: true, bookedBy: bInfo?.playerName || 'Reserved' };
+      if (matchingBooking) {
+        return {
+          isBooked: true,
+          bookedBy: matchingBooking.status === 'HELD' ? 'In Checkout' : matchingBooking.playerName || 'Reserved',
+        };
       }
 
       // Check offline blocks
@@ -184,42 +221,65 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
       return { isBooked: false, bookedBy: undefined };
     };
 
-    // Full schedule template
-    const rawSlots: Omit<SlotItem, 'isBooked' | 'bookedBy' | 'isPast'>[] = [
-      // Morning (06:00 - 12:00)
-      { id: 'slot_06_07', startTime: '06:00', endTime: '07:00', price: basePrice - 100, label: '06:00 AM - 07:00 AM', category: 'morning', tagType: 'discount', tagLabel: 'Early Bird' },
-      { id: 'slot_07_08', startTime: '07:00', endTime: '08:00', price: basePrice, label: '07:00 AM - 08:00 AM', category: 'morning', tagType: 'standard', tagLabel: 'Morning' },
-      { id: 'slot_08_09', startTime: '08:00', endTime: '09:00', price: basePrice, label: '08:00 AM - 09:00 AM', category: 'morning', tagType: 'standard', tagLabel: 'Morning' },
-      { id: 'slot_09_10', startTime: '09:00', endTime: '10:00', price: basePrice, label: '09:00 AM - 10:00 AM', category: 'morning', tagType: 'standard', tagLabel: 'Standard' },
-      { id: 'slot_10_11', startTime: '10:00', endTime: '11:00', price: basePrice, label: '10:00 AM - 11:00 AM', category: 'morning', tagType: 'standard', tagLabel: 'Standard' },
-      { id: 'slot_11_12', startTime: '11:00', endTime: '12:00', price: basePrice, label: '11:00 AM - 12:00 PM', category: 'morning', tagType: 'standard', tagLabel: 'Standard' },
+    const [oh, om] = openTimeStr.split(':').map(Number);
+    const [ch, cm] = closeTimeStr.split(':').map(Number);
+    const startTotal = (oh || 0) * 60 + (om || 0);
+    let endTotal = (ch || 0) * 60 + (cm || 0);
+    if (endTotal <= startTotal) {
+      endTotal += 24 * 60;
+    }
 
-      // Afternoon (12:00 - 17:00)
-      { id: 'slot_12_13', startTime: '12:00', endTime: '13:00', price: basePrice - 150, label: '12:00 PM - 01:00 PM', category: 'afternoon', tagType: 'discount', tagLabel: 'Hot Deal' },
-      { id: 'slot_13_14', startTime: '13:00', endTime: '14:00', price: basePrice - 150, label: '01:00 PM - 02:00 PM', category: 'afternoon', tagType: 'discount', tagLabel: 'Hot Deal' },
-      { id: 'slot_14_15', startTime: '14:00', endTime: '15:00', price: basePrice - 100, label: '02:00 PM - 03:00 PM', category: 'afternoon', tagType: 'discount', tagLabel: 'Afternoon' },
-      { id: 'slot_15_16', startTime: '15:00', endTime: '16:00', price: basePrice, label: '03:00 PM - 04:00 PM', category: 'afternoon', tagType: 'standard', tagLabel: 'Standard' },
-      { id: 'slot_16_17', startTime: '16:00', endTime: '17:00', price: basePrice, label: '04:00 PM - 05:00 PM', category: 'afternoon', tagType: 'standard', tagLabel: 'Standard' },
+    const formatTime24 = (min: number) => {
+      const totalHours = Math.floor(min / 60) % 24;
+      const minutes = min % 60;
+      return `${String(totalHours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+    };
 
-      // Evening (17:00 - 21:00)
-      { id: 'slot_17_18', startTime: '17:00', endTime: '18:00', price: basePrice + 50, label: '05:00 PM - 06:00 PM', category: 'evening', tagType: 'popular', tagLabel: 'Popular' },
-      { id: 'slot_18_19', startTime: '18:00', endTime: '19:00', price: basePrice + 100, label: '06:00 PM - 07:00 PM', category: 'evening', tagType: 'prime', tagLabel: 'Floodlight' },
-      { id: 'slot_19_20', startTime: '19:00', endTime: '20:00', price: basePrice + 100, label: '07:00 PM - 08:00 PM', category: 'evening', tagType: 'prime', tagLabel: 'Prime Floodlight' },
-      { id: 'slot_20_21', startTime: '20:00', endTime: '21:00', price: basePrice + 150, label: '08:00 PM - 09:00 PM', category: 'evening', tagType: 'prime', tagLabel: 'Prime Floodlight' },
+    const generatedSlots: SlotItem[] = [];
+    let current = startTotal;
+    while (current + intervalMinutes <= endTotal) {
+      const slotStart = current;
+      const slotEnd = current + intervalMinutes;
+      const start24 = formatTime24(slotStart);
+      const end24 = formatTime24(slotEnd);
+      const slotHour = Math.floor(slotStart / 60) % 24;
 
-      // Night / Late Night (21:00 - 01:00)
-      { id: 'slot_21_22', startTime: '21:00', endTime: '22:00', price: basePrice + 150, label: '09:00 PM - 10:00 PM', category: 'night', tagType: 'prime', tagLabel: 'Prime Floodlight' },
-      { id: 'slot_22_23', startTime: '22:00', endTime: '23:00', price: basePrice + 100, label: '10:00 PM - 11:00 PM', category: 'night', tagType: 'popular', tagLabel: 'Night League' },
-      { id: 'slot_23_00', startTime: '23:00', endTime: '00:00', price: basePrice + 50, label: '11:00 PM - 12:00 AM', category: 'night', tagType: 'late', tagLabel: 'Late Night' },
-      { id: 'slot_00_01', startTime: '00:00', endTime: '01:00', price: basePrice, label: '12:00 AM - 01:00 AM', category: 'night', tagType: 'late', tagLabel: 'Midnight' },
-    ];
+      let category: SlotItem['category'] = 'morning';
+      let tagLabel = 'Morning';
+      if (slotHour >= 12 && slotHour < 17) {
+        category = 'afternoon';
+        tagLabel = 'Afternoon';
+      } else if (slotHour >= 17 && slotHour < 21) {
+        category = 'evening';
+        tagLabel = 'Evening';
+      } else if (slotHour >= 21 || slotHour < 5) {
+        category = 'night';
+        tagLabel = 'Night';
+      }
 
-    return rawSlots.map(s => {
-      const { isBooked, bookedBy } = isSlotBooked(s.startTime, s.endTime);
-      const isPast = isSlotPastTime(s.id, s.startTime);
-      return { ...s, isBooked, bookedBy, isPast };
-    });
-  }, [activeBox, selectedDate, bookings, offlineBlocks]);
+      const { isBooked, bookedBy } = isSlotBooked(start24, end24);
+      const isPast = isSlotPastTime(slotStart);
+      const { price: resolvedPrice, rateType } = getSlotPriceForBox(activeBox, selectedDate.dayOfWeek, start24);
+
+      generatedSlots.push({
+        id: `slot_${start24.replace(':', '')}_${end24.replace(':', '')}`,
+        startTime: start24,
+        endTime: end24,
+        price: resolvedPrice || slotPrice,
+        label: `${formatTime12h(start24)} - ${formatTime12h(end24)}`,
+        category,
+        tagType: rateType === 'NIGHT' ? 'prime' : rateType === 'WEEKEND' ? 'popular' : 'standard',
+        tagLabel: rateType === 'WEEKEND' ? 'Weekend' : rateType === 'NIGHT' ? 'Night Rate' : tagLabel,
+        isBooked,
+        bookedBy,
+        isPast,
+      });
+
+      current += intervalMinutes;
+    }
+
+    return generatedSlots;
+  }, [activeBox, selectedDate, bookings, remoteBookings, offlineBlocks, ground.id, ground.boxes.length]);
 
   // Filtered Slots based on active category tab
   const visibleSlots = useMemo(() => {
@@ -255,24 +315,69 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
   const advancePayable = Math.round((totalAmount * advancePercent) / 100);
   const balanceAmount = totalAmount - advancePayable;
 
-  const handleProceed = () => {
-    if (selectedSlotsList.length === 0) return;
+  const handleProceed = async () => {
+    if (selectedSlotsList.length === 0 || isHoldingSlot) return;
     
     // Sort slots by time
     const sortedSlots = [...selectedSlotsList].sort((a, b) => a.startTime.localeCompare(b.startTime));
 
-    onConfirm({
-      ground,
-      box: activeBox,
-      date: selectedDate.dateStr,
-      dateDisplay: `${selectedDate.dayName}, ${selectedDate.dayNumber} ${selectedDate.monthName}`,
-      slots: sortedSlots,
-      totalHours: sortedSlots.length,
-      totalAmount,
-      advancePayable: paymentPreference === 'ADVANCE' ? advancePayable : totalAmount,
-      balanceAmount: paymentPreference === 'ADVANCE' ? balanceAmount : 0,
-      paymentPreference,
-    });
+    // Ensure selected slots are contiguous (no gaps like 6-7 PM + 9-10 PM)
+    for (let i = 1; i < sortedSlots.length; i++) {
+      if (sortedSlots[i].startTime !== sortedSlots[i - 1].endTime) {
+        setHoldError('Please select consecutive time slots (without gaps) for a single booking.');
+        return;
+      }
+    }
+    const finalAdvance = paymentPreference === 'ADVANCE' ? advancePayable : totalAmount;
+    const finalBalance = paymentPreference === 'ADVANCE' ? balanceAmount : 0;
+
+    setIsHoldingSlot(true);
+    setHoldError(null);
+
+    try {
+      const res = await fetch('/api/bookings/hold', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          boxId: activeBox.id,
+          groundId: ground.id,
+          date: selectedDate.dateStr,
+          startTime: sortedSlots[0].startTime,
+          endTime: sortedSlots[sortedSlots.length - 1].endTime,
+          totalAmount,
+          advanceAmount: finalAdvance,
+          balanceAmount: finalBalance,
+          refundPolicySnapshot: refundTiers,
+        }),
+      });
+      const data = await res.json();
+
+      if (!res.ok || !data.success) {
+        setHoldError(data.message || 'This slot is no longer available.');
+        setSelectedSlotIds([]);
+        await fetchLiveSlotBookings();
+        return;
+      }
+
+      onConfirm({
+        ground,
+        box: activeBox,
+        date: selectedDate.dateStr,
+        dateDisplay: `${selectedDate.dayName}, ${selectedDate.dayNumber} ${selectedDate.monthName}`,
+        slots: sortedSlots,
+        totalHours: sortedSlots.length,
+        totalAmount,
+        advancePayable: finalAdvance,
+        balanceAmount: finalBalance,
+        paymentPreference,
+        holdId: data.holdId,
+        holdExpiresAt: data.holdExpiresAt,
+      });
+    } catch (err) {
+      setHoldError('Network error while reserving slot. Please try again.');
+    } finally {
+      setIsHoldingSlot(false);
+    }
   };
 
   const getTurfTypeName = (type: TurfType) => {
@@ -376,7 +481,7 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
                         {b.name}
                       </div>
                       <div className={`text-[10px] font-medium leading-tight mt-0.5 ${isSelected ? 'text-emerald-200' : 'text-slate-500'}`}>
-                        ₹{b.basePrice}/hr • {b.type === 'OPEN' ? 'Open' : '360°'}
+                        ₹{getSlotPriceForBox(b, selectedDate.dayOfWeek, `${String(new Date().getHours()).padStart(2, '0')}:${String(new Date().getMinutes()).padStart(2, '0')}`).price}/hr • {b.type === 'OPEN' ? 'Open Sky' : b.type === 'CLOSED' ? 'Covered Roof' : '360°'}
                       </div>
                     </div>
                   </button>
@@ -697,7 +802,8 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
             </div>
           </div>
 
-          {/* 6. Dynamic Venue Cancellation & Refund Policy */}
+          {/* 6. Dynamic Venue Cancellation & Refund Policy (Only if Owner enabled refunds) */}
+          {refundTiers.some((t) => t.refundPercent > 0) && (
           <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
@@ -742,32 +848,40 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
               <span>Refund is calculated on advance paid and credited back instantly to your UPI account.</span>
             </div>
           </div>
+          )}
 
         </div>
 
         {/* Fixed Sticky Bottom Action Bar (Clear & High Z-Index, No Overlap) */}
-        <div className="p-4 border-t border-slate-200 bg-white flex items-center justify-between sticky bottom-0 z-40 shadow-[0_-8px_20px_rgba(0,0,0,0.06)] pb-6 sm:pb-4 flex-shrink-0">
-          <div>
-            <div className="text-[10.5px] text-slate-500 font-medium">
-              Total: <span className="font-bold text-slate-700">₹{totalAmount}</span> • {selectedSlotsList.length} Slot{selectedSlotsList.length === 1 ? '' : 's'}
+        <div className="p-4 border-t border-slate-200 bg-white space-y-2 sticky bottom-0 z-40 shadow-[0_-8px_20px_rgba(0,0,0,0.06)] pb-6 sm:pb-4 flex-shrink-0">
+          {holdError && (
+            <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold">
+              {holdError}
             </div>
-            <div className="text-lg font-black text-slate-900 leading-tight">
-              ₹{paymentPreference === 'ADVANCE' ? advancePayable : totalAmount}{' '}
-              <span className="text-xs font-bold text-emerald-700">
-                {paymentPreference === 'ADVANCE' ? 'Advance' : 'Total'}
-              </span>
+          )}
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-[10.5px] text-slate-500 font-medium">
+                Total: <span className="font-bold text-slate-700">₹{totalAmount}</span> • {selectedSlotsList.length} Slot{selectedSlotsList.length === 1 ? '' : 's'}
+              </div>
+              <div className="text-lg font-black text-slate-900 leading-tight">
+                ₹{paymentPreference === 'ADVANCE' ? advancePayable : totalAmount}{' '}
+                <span className="text-xs font-bold text-emerald-700">
+                  {paymentPreference === 'ADVANCE' ? 'Advance' : 'Total'}
+                </span>
+              </div>
             </div>
-          </div>
 
-          <button
-            type="button"
-            onClick={handleProceed}
-            disabled={selectedSlotsList.length === 0}
-            className="px-6 py-3.5 stitch-btn-orange text-sm flex items-center space-x-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-lg shadow-orange-500/25"
-          >
-            <span>Proceed</span>
-            <ChevronRight className="w-4 h-4" />
-          </button>
+            <button
+              type="button"
+              onClick={handleProceed}
+              disabled={selectedSlotsList.length === 0 || isHoldingSlot}
+              className="px-6 py-3.5 stitch-btn-orange text-sm flex items-center space-x-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-lg shadow-orange-500/25"
+            >
+              <span>{isHoldingSlot ? 'Reserving...' : 'Proceed'}</span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
       </div>

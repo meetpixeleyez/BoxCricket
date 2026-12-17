@@ -34,7 +34,7 @@ import { PlayingRole, SkillLevel } from '@/types';
 
 export default function ProfilePage() {
   const router = useRouter();
-  const { currentUser, setCurrentUser, isAuthenticated, logout, grounds, localities, availableRoles } = useApp();
+  const { currentUser, setCurrentUser, isAuthenticated, logout, grounds, updateGround, localities, availableRoles } = useApp();
 
   const isOwner = currentUser.role === 'OWNER';
   const isAdmin = currentUser.role === 'ADMIN';
@@ -52,9 +52,18 @@ export default function ProfilePage() {
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
+  const [isEditingOwner, setIsEditingOwner] = useState(false);
+  const [isEditingUpi, setIsEditingUpi] = useState(false);
+  const [upiIdInput, setUpiIdInput] = useState(existingGround?.paymentSettings?.upiId || 'royalbox@okhdfcbank');
+  const [advancePercentInput, setAdvancePercentInput] = useState<number>(existingGround?.paymentSettings?.advanceValue || 30);
+  const [qrImageUrlInput, setQrImageUrlInput] = useState<string>(existingGround?.paymentSettings?.qrImageUrl || '');
+  const [uploadingQr, setUploadingQr] = useState(false);
+  const [upiError, setUpiError] = useState<string | null>(null);
+  const [upiSavedSuccess, setUpiSavedSuccess] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const qrFileInputRef = useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     if (currentUser) {
@@ -64,7 +73,12 @@ export default function ProfilePage() {
       setPlayingRole(currentUser.playingRole || 'ALL_ROUNDER');
       setSkillLevel(currentUser.skillLevel || 'INTERMEDIATE');
     }
-  }, [currentUser]);
+    if (existingGround) {
+      setUpiIdInput(existingGround.paymentSettings?.upiId || 'royalbox@okhdfcbank');
+      setAdvancePercentInput(existingGround.paymentSettings?.advanceValue || 30);
+      setQrImageUrlInput(existingGround.paymentSettings?.qrImageUrl || '');
+    }
+  }, [currentUser, existingGround]);
 
   const compressImageToDataUrl = (file: File): Promise<string> => {
     return new Promise((resolve, reject) => {
@@ -201,6 +215,98 @@ export default function ProfilePage() {
     setIsEditing(false);
   };
 
+  const handleSaveOwnerProfile = async () => {
+    const cleanName = name.trim() || currentUser.name;
+    const cleanCity = city.trim() || 'Surat';
+    setCurrentUser({
+      ...currentUser,
+      name: cleanName,
+      city: cleanCity,
+    });
+    if (isAuthenticated) {
+      try {
+        await fetch('/api/profile', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: cleanName, city: cleanCity }),
+        });
+      } catch (e) {}
+    }
+    setIsEditingOwner(false);
+    setSavedSuccess(true);
+    setTimeout(() => setSavedSuccess(false), 3000);
+  };
+
+  const handleQrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setUpiError(null);
+    if (!file.type.startsWith('image/')) {
+      setUpiError('Please select a valid QR image file (JPG, PNG, WEBP).');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setUpiError('QR image size must be under 10 MB.');
+      return;
+    }
+
+    setUploadingQr(true);
+    try {
+      const compressedQr = await compressImageToDataUrl(file);
+      setQrImageUrlInput(compressedQr);
+    } catch (err: any) {
+      setUpiError(err?.message || 'Failed to process QR image.');
+    } finally {
+      setUploadingQr(false);
+    }
+  };
+
+  const handleSaveUpiSettings = async () => {
+    const cleanUpi = upiIdInput.trim();
+    if (!cleanUpi || !cleanUpi.includes('@')) {
+      setUpiError('Please enter a valid UPI ID (e.g. name@okaxis).');
+      return;
+    }
+    const clampedAdvance = Math.min(100, Math.max(10, Number(advancePercentInput) || 30));
+    setUpiError(null);
+    const nextPaymentSettings = {
+      ...(existingGround?.paymentSettings || {
+        upiName: currentUser.name,
+        advanceEnabled: true,
+        refundTiers: [
+          { hoursBefore: 12, refundPercent: 30 },
+          { hoursBefore: 3, refundPercent: 20 },
+          { hoursBefore: 0, refundPercent: 0 },
+        ],
+      }),
+      upiId: cleanUpi,
+      advanceType: 'PERCENT' as const,
+      advanceValue: clampedAdvance,
+      qrImageUrl: qrImageUrlInput.trim(),
+    };
+
+    if (isAuthenticated) {
+      try {
+        await fetch('/api/profile', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ paymentSettings: nextPaymentSettings }),
+        });
+      } catch (e) {}
+    }
+
+    if (existingGround) {
+      updateGround(existingGround.id, {
+        paymentSettings: nextPaymentSettings,
+      });
+    }
+    setIsEditingUpi(false);
+    setUpiSavedSuccess(true);
+    setTimeout(() => setUpiSavedSuccess(false), 3000);
+  };
+
   const handleLogout = async () => {
     setLoggingOut(true);
     await logout();
@@ -225,38 +331,127 @@ export default function ProfilePage() {
         <div className="rounded-3xl bg-gradient-to-br from-emerald-900 via-emerald-800 to-teal-900 text-white p-5 shadow-xl relative overflow-hidden">
           <div className="absolute top-0 right-0 w-32 h-32 bg-white/5 rounded-full blur-xl -mr-10 -mt-10 pointer-events-none" />
           
-          <div className="flex items-center space-x-3.5 relative z-10">
-            <div className="relative flex-shrink-0">
-              <div className="w-16 h-16 rounded-2xl overflow-hidden ring-2 ring-emerald-400/40 shadow-md bg-emerald-950 flex items-center justify-center">
-                {currentUser.photoUrl ? (
-                  <img
-                    src={currentUser.photoUrl}
-                    alt={currentUser.name}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <UserIcon className="w-7 h-7 text-emerald-200" />
+          <div className="flex items-start justify-between gap-3 relative z-10">
+            <div className="flex items-center space-x-3.5 min-w-0">
+              <div className="relative flex-shrink-0">
+                <div
+                  onClick={() => isEditingOwner && fileInputRef.current?.click()}
+                  className={`w-16 h-16 rounded-2xl overflow-hidden ring-2 ring-emerald-400/40 shadow-md bg-emerald-950 flex items-center justify-center ${
+                    isEditingOwner ? 'cursor-pointer' : ''
+                  }`}
+                >
+                  {currentUser.photoUrl ? (
+                    <img
+                      src={currentUser.photoUrl}
+                      alt={currentUser.name}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <UserIcon className="w-7 h-7 text-emerald-200" />
+                  )}
+                </div>
+                {isEditingOwner && (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploadingPhoto}
+                    title="Upload Profile Photo"
+                    className="absolute -bottom-1.5 -right-1.5 p-1.5 rounded-full bg-[#ff6813] text-white shadow-md hover:scale-105 transition-transform cursor-pointer disabled:opacity-60"
+                  >
+                    {uploadingPhoto ? <Loader2 className="w-3 h-3 animate-spin" /> : <Camera className="w-3 h-3" />}
+                  </button>
                 )}
+              </div>
+
+              <div className="min-w-0">
+                <div className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full bg-emerald-700/60 border border-emerald-500/30 text-[10px] font-black text-emerald-200 mb-1">
+                  <span>👑 Verified Turf Owner</span>
+                </div>
+                <h2 className="text-base font-black tracking-tight truncate">{currentUser.name}</h2>
+                <p className="text-xs text-emerald-100/90 font-medium">+91 {currentUser.phone} • {currentUser.city || 'Surat'}</p>
+              </div>
+            </div>
+
+            {!isEditingOwner ? (
+              <button
+                type="button"
+                onClick={() => setIsEditingOwner(true)}
+                className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold border border-white/20 transition-all cursor-pointer flex-shrink-0"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>Edit Profile</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setName(currentUser.name || '');
+                  setCity(currentUser.city || 'Surat');
+                  setIsEditingOwner(false);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold border border-white/20 transition-all cursor-pointer flex-shrink-0"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+
+          {isEditingOwner && (
+            <div className="mt-4 pt-3 border-t border-emerald-700/60 space-y-3 relative z-10">
+              {currentUser.photoUrl && (
+                <button
+                  type="button"
+                  onClick={handleRemovePhoto}
+                  disabled={uploadingPhoto}
+                  className="text-[11px] font-bold text-rose-200 hover:text-white bg-rose-500/20 hover:bg-rose-500/30 px-2.5 py-1 rounded-full border border-rose-300/30 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Remove Photo</span>
+                </button>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[10px] font-bold text-emerald-200 uppercase tracking-wider mb-1">
+                    Owner Name
+                  </label>
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Your name"
+                    className="w-full text-xs font-bold text-slate-900 bg-white rounded-xl px-3 py-2 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-emerald-200 uppercase tracking-wider mb-1">
+                    City
+                  </label>
+                  <input
+                    type="text"
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    placeholder="Surat"
+                    className="w-full text-xs font-bold text-slate-900 bg-white rounded-xl px-3 py-2 focus:outline-none"
+                  />
+                </div>
               </div>
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploadingPhoto}
-                title="Upload Profile Photo"
-                className="absolute -bottom-1.5 -right-1.5 p-1.5 rounded-full bg-[#ff6813] text-white shadow-md hover:scale-105 transition-transform cursor-pointer disabled:opacity-60"
+                onClick={handleSaveOwnerProfile}
+                className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[#ff6813] hover:bg-[#e55a0d] text-white text-xs font-black flex items-center justify-center space-x-1.5 shadow-md cursor-pointer"
               >
-                {uploadingPhoto ? <Loader2 className="w-3 h-3 animate-spin" /> : <Camera className="w-3 h-3" />}
+                <Save className="w-3.5 h-3.5" />
+                <span>Save Owner Profile</span>
               </button>
             </div>
+          )}
 
-            <div>
-              <div className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full bg-emerald-700/60 border border-emerald-500/30 text-[10px] font-black text-emerald-200 mb-1">
-                <span>👑 Verified Turf Owner</span>
-              </div>
-              <h2 className="text-base font-black tracking-tight">{currentUser.name}</h2>
-              <p className="text-xs text-emerald-100/90 font-medium">+91 {currentUser.phone}</p>
+          {savedSuccess && (
+            <div className="mt-3 p-2.5 rounded-xl bg-emerald-950/60 border border-emerald-400/30 text-emerald-100 text-xs font-bold flex items-center space-x-1.5 relative z-10">
+              <CheckCircle2 className="w-4 h-4 text-emerald-300" />
+              <span>Owner profile updated successfully!</span>
             </div>
-          </div>
+          )}
 
           {/* Turf Venue Info */}
           {existingGround && (
@@ -353,27 +548,177 @@ export default function ProfilePage() {
 
         {/* 3. Direct UPI Settlement Status Card */}
         {existingGround && (
-          <div className="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-2.5">
-            <div className="flex items-center justify-between">
+          <div className="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-900 flex items-center space-x-1.5">
                 <QrCode className="w-4 h-4 text-emerald-600" />
                 <span>Direct UPI Settlement</span>
               </span>
-              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                Active & Verified
-              </span>
+              <div className="flex items-center space-x-2">
+                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                  Active & Verified
+                </span>
+                {!isEditingUpi ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUpiIdInput(existingGround.paymentSettings?.upiId || 'royalbox@okhdfcbank');
+                      setAdvancePercentInput(existingGround.paymentSettings?.advanceValue || 30);
+                      setQrImageUrlInput(existingGround.paymentSettings?.qrImageUrl || '');
+                      setUpiError(null);
+                      setIsEditingUpi(true);
+                    }}
+                    className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
+                  >
+                    <Edit3 className="w-3 h-3" />
+                    <span>Edit</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsEditingUpi(false);
+                      setUpiError(null);
+                    }}
+                    className="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100 text-xs space-y-1">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Linked UPI ID:</span>
-                <span className="font-bold text-slate-900">{existingGround.paymentSettings?.upiId || 'royalbox@okhdfcbank'}</span>
+            {isEditingUpi ? (
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Linked UPI ID
+                  </label>
+                  <input
+                    type="text"
+                    value={upiIdInput}
+                    onChange={(e) => setUpiIdInput(e.target.value)}
+                    placeholder="e.g. yourturf@okhdfcbank"
+                    className="w-full text-xs font-bold text-slate-900 bg-white border border-slate-200 focus:border-emerald-600 rounded-xl px-3 py-2 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Advance Required (%)
+                  </label>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[20, 30, 50, 100].map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => setAdvancePercentInput(pct)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                          advancePercentInput === pct
+                            ? 'bg-[#065f46] text-white border-[#065f46]'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {pct}%
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min={10}
+                      max={100}
+                      value={advancePercentInput}
+                      onChange={(e) => setAdvancePercentInput(Number(e.target.value))}
+                      className="w-20 text-xs font-bold text-slate-900 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 focus:outline-none focus:border-emerald-600"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                    UPI Payment QR Code (Optional)
+                  </label>
+                  <input
+                    ref={qrFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleQrUpload}
+                    className="hidden"
+                  />
+                  <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white border border-slate-200">
+                    <div className="w-14 h-14 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center overflow-hidden flex-shrink-0">
+                      {qrImageUrlInput ? (
+                        <img src={qrImageUrlInput} alt="UPI QR" className="w-full h-full object-contain" />
+                      ) : (
+                        <QrCode className="w-6 h-6 text-slate-400" />
+                      )}
+                    </div>
+                    <div className="flex-1 space-y-1.5">
+                      <p className="text-[11px] text-slate-500 leading-tight">
+                        Upload your GPay / PhonePe / Paytm QR image for players to scan at checkout.
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => qrFileInputRef.current?.click()}
+                          disabled={uploadingQr}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          {uploadingQr ? 'Processing...' : qrImageUrlInput ? 'Change QR' : 'Upload QR Image'}
+                        </button>
+                        {qrImageUrlInput && (
+                          <button
+                            type="button"
+                            onClick={() => setQrImageUrlInput('')}
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold transition-colors cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {upiError && (
+                  <p className="text-[11px] font-semibold text-rose-600">{upiError}</p>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleSaveUpiSettings}
+                  className="w-full py-2.5 rounded-xl bg-[#065f46] hover:bg-[#047857] text-white font-bold text-xs flex items-center justify-center space-x-1.5 shadow-sm transition-colors cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Save UPI Settlement</span>
+                </button>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Advance Required:</span>
-                <span className="font-bold text-[#065f46]">{existingGround.paymentSettings?.advanceValue || 30}% (Instant UPI)</span>
+            ) : (
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100 text-xs space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Linked UPI ID:</span>
+                  <span className="font-bold text-slate-900">{existingGround.paymentSettings?.upiId || 'royalbox@okhdfcbank'}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Advance Required:</span>
+                  <span className="font-bold text-[#065f46]">{existingGround.paymentSettings?.advanceValue || 30}% (Instant UPI)</span>
+                </div>
+                <div className="flex justify-between items-center pt-1">
+                  <span className="text-slate-500">Custom QR Image:</span>
+                  {existingGround.paymentSettings?.qrImageUrl ? (
+                    <span className="font-bold text-emerald-700">Uploaded ✓</span>
+                  ) : (
+                    <span className="text-slate-400 font-medium">Auto-generated from UPI ID</span>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
+
+            {upiSavedSuccess && (
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center space-x-1.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                <span>Direct UPI settlement settings updated!</span>
+              </div>
+            )}
           </div>
         )}
 

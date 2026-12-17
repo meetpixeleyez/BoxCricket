@@ -58,28 +58,16 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const feeFreeUntil = new Date();
-      feeFreeUntil.setMonth(feeFreeUntil.getMonth() + 3);
-
       const user = await prisma.user.create({
         data: {
           phone: normalizedPhone,
           name: name.trim(),
           role: targetRole,
           city: city || 'Surat',
-          feeFreeUntil: targetRole === UserRole.OWNER ? feeFreeUntil : null,
-          playerProfile:
-            targetRole === UserRole.PLAYER
-              ? {
-                  create: {
-                    playingRole: 'ALL_ROUNDER',
-                    skillLevel: 'INTERMEDIATE',
-                    homeArea: 'Adajan',
-                  },
-                }
-              : undefined,
+          playingRole: 'ALL_ROUNDER',
+          skillLevel: 'INTERMEDIATE',
+          homeArea: 'Adajan',
         },
-        include: { playerProfile: true },
       });
 
       const allAccounts = await prisma.user.findMany({
@@ -106,7 +94,11 @@ export async function POST(req: NextRequest) {
           role: user.role,
           city: user.city,
           photoUrl: user.photoUrl,
-          playerProfile: user.playerProfile,
+          playerProfile: {
+            playingRole: user.playingRole,
+            skillLevel: user.skillLevel,
+            homeArea: user.homeArea,
+          },
         },
       });
 
@@ -123,7 +115,6 @@ export async function POST(req: NextRequest) {
     // ── LOGIN FLOW ────────────────────────────────────────────────────────────
     const accounts = await prisma.user.findMany({
       where: { phone: normalizedPhone, isBlocked: false },
-      include: { playerProfile: true },
     });
 
     if (accounts.length === 0) {
@@ -200,7 +191,11 @@ export async function POST(req: NextRequest) {
         role: user.role,
         city: user.city,
         photoUrl: user.photoUrl,
-        playerProfile: user.playerProfile,
+        playerProfile: {
+          playingRole: user.playingRole,
+          skillLevel: user.skillLevel,
+          homeArea: user.homeArea,
+        },
       },
     });
 

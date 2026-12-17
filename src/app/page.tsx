@@ -28,6 +28,7 @@ import { BookingCheckoutModal } from '@/components/BookingCheckoutModal';
 import { HomeMatchmakingCarousel } from '@/components/HomeMatchmakingCarousel';
 import { Ground, Box, TurfType } from '@/types';
 import { AMENITY_OPTIONS, normalizeAmenity } from '@/lib/mockData';
+import { getGroundCurrentMinPrice } from '@/lib/slotPricing';
 
 // Haversine formula to calculate accurate distance in km
 function calculateDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -199,14 +200,10 @@ export default function HomePage() {
         if (sortBy === 'DISTANCE') return a.distanceKm - b.distanceKm;
         if (sortBy === 'RATING') return b.avgRating - a.avgRating;
         if (sortBy === 'PRICE_LOW') {
-          const aPrice = Math.min(...a.boxes.map((b) => b.basePrice || 800));
-          const bPrice = Math.min(...b.boxes.map((b) => b.basePrice || 800));
-          return aPrice - bPrice;
+          return getGroundCurrentMinPrice(a) - getGroundCurrentMinPrice(b);
         }
         if (sortBy === 'PRICE_HIGH') {
-          const aPrice = Math.min(...a.boxes.map((b) => b.basePrice || 800));
-          const bPrice = Math.min(...b.boxes.map((b) => b.basePrice || 800));
-          return bPrice - aPrice;
+          return getGroundCurrentMinPrice(b) - getGroundCurrentMinPrice(a);
         }
         return 0;
       });
@@ -523,7 +520,7 @@ export default function HomePage() {
                       </div>
                       <div className="text-right flex-shrink-0">
                         <div className="text-base font-black text-emerald-800">
-                          ₹{ground.boxes[0]?.basePrice || 800}<span className="text-[10px] font-normal text-slate-400">/hr</span>
+                          ₹{getGroundCurrentMinPrice(ground)}<span className="text-[10px] font-normal text-slate-400">/hr</span>
                         </div>
                       </div>
                     </div>

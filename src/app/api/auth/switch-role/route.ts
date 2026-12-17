@@ -38,7 +38,6 @@ export async function POST(req: NextRequest) {
           role: targetRole,
         },
       },
-      include: { playerProfile: true },
     });
 
     if (!targetUser || targetUser.isBlocked) {
@@ -73,7 +72,11 @@ export async function POST(req: NextRequest) {
         role: targetUser.role,
         city: targetUser.city,
         photoUrl: targetUser.photoUrl,
-        playerProfile: targetUser.playerProfile,
+        playerProfile: {
+          playingRole: targetUser.playingRole,
+          skillLevel: targetUser.skillLevel,
+          homeArea: targetUser.homeArea,
+        },
       },
     });
 

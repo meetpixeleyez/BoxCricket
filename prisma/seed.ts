@@ -19,9 +19,6 @@ async function main() {
   console.log('✅ Admin user created:', admin.name);
 
   // 2. Box Owner User
-  const trialEnd = new Date();
-  trialEnd.setMonth(trialEnd.getMonth() + 3);
-
   const owner = await prisma.user.upsert({
     where: { phone_role: { phone: '+919876543211', role: UserRole.OWNER } },
     update: {},
@@ -30,7 +27,16 @@ async function main() {
       name: 'Rajesh Shah',
       role: UserRole.OWNER,
       city: 'Surat',
-      feeFreeUntil: trialEnd,
+      paymentSettings: {
+        create: {
+          upiId: 'rajeshshah@oksbi',
+          upiName: 'Rajesh Box Arena',
+          qrImageUrl: 'https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=upi://pay?pa=rajeshshah@oksbi%26pn=RajeshBoxArena',
+          advanceEnabled: true,
+          advanceType: 'PERCENT',
+          advanceValue: 30,
+        },
+      },
     },
   });
   console.log('✅ Box Owner created:', owner.name);
@@ -44,15 +50,9 @@ async function main() {
       name: 'Hardik Patel',
       role: UserRole.PLAYER,
       city: 'Surat',
-      playerProfile: {
-        create: {
-          playingRole: 'ALL_ROUNDER',
-          skillLevel: 'ADVANCED',
-          homeArea: 'Mota Varachha',
-          lat: 21.2384,
-          lng: 72.8839,
-        },
-      },
+      playingRole: 'ALL_ROUNDER',
+      skillLevel: 'ADVANCED',
+      homeArea: 'Mota Varachha',
     },
   });
   console.log('✅ Player user created:', player.name);
@@ -94,18 +94,16 @@ async function main() {
               maxPlayers: 16,
               basePrice: 900,
               slotMinutes: 60,
-              images: ['https://images.unsplash.com/photo-1531415074868-036b1c5f53ec?w=800'],
-              schedules: {
-                create: [
-                  { dayOfWeek: 0, openTime: '06:00', closeTime: '02:00', priceOverride: 1100 },
-                  { dayOfWeek: 1, openTime: '06:00', closeTime: '02:00', priceOverride: 900 },
-                  { dayOfWeek: 2, openTime: '06:00', closeTime: '02:00', priceOverride: 900 },
-                  { dayOfWeek: 3, openTime: '06:00', closeTime: '02:00', priceOverride: 900 },
-                  { dayOfWeek: 4, openTime: '06:00', closeTime: '02:00', priceOverride: 900 },
-                  { dayOfWeek: 5, openTime: '06:00', closeTime: '02:00', priceOverride: 1000 },
-                  { dayOfWeek: 6, openTime: '06:00', closeTime: '02:00', priceOverride: 1100 },
-                ],
-              },
+              images: ['https://images.unsplash.com/photo-1531415074868-036b1c57e3ec?w=800'],
+              schedules: [
+                { dayOfWeek: 0, openTime: '06:00', closeTime: '02:00', pricePerHour: 1100 },
+                { dayOfWeek: 1, openTime: '06:00', closeTime: '02:00', pricePerHour: 900 },
+                { dayOfWeek: 2, openTime: '06:00', closeTime: '02:00', pricePerHour: 900 },
+                { dayOfWeek: 3, openTime: '06:00', closeTime: '02:00', pricePerHour: 900 },
+                { dayOfWeek: 4, openTime: '06:00', closeTime: '02:00', pricePerHour: 900 },
+                { dayOfWeek: 5, openTime: '06:00', closeTime: '02:00', pricePerHour: 1000 },
+                { dayOfWeek: 6, openTime: '06:00', closeTime: '02:00', pricePerHour: 1100 },
+              ],
             },
             {
               name: 'Box B (Training Turf)',
@@ -118,16 +116,6 @@ async function main() {
               images: ['https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=800'],
             },
           ],
-        },
-        paymentSettings: {
-          create: {
-            upiId: 'rajeshshah@oksbi',
-            upiName: 'Rajesh Box Arena',
-            qrImageUrl: 'https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=upi://pay?pa=rajeshshah@oksbi%26pn=RajeshBoxArena',
-            advanceEnabled: true,
-            advanceType: 'PERCENT',
-            advanceValue: 30,
-          },
         },
       },
     });

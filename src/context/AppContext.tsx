@@ -16,6 +16,34 @@ function fetchSessionOnce() {
   }
   return sessionFetchPromise;
 }
+
+let groundsFetchPromise: Promise<any> | null = null;
+function fetchGroundsOnce() {
+  if (!groundsFetchPromise) {
+    groundsFetchPromise = fetch('/api/grounds')
+      .then((res) => res.json())
+      .finally(() => {
+        setTimeout(() => {
+          groundsFetchPromise = null;
+        }, 1000);
+      });
+  }
+  return groundsFetchPromise;
+}
+
+let bookingsFetchPromise: Promise<any> | null = null;
+function fetchBookingsOnce() {
+  if (!bookingsFetchPromise) {
+    bookingsFetchPromise = fetch('/api/bookings')
+      .then((res) => res.json())
+      .finally(() => {
+        setTimeout(() => {
+          bookingsFetchPromise = null;
+        }, 1000);
+      });
+  }
+  return bookingsFetchPromise;
+}
 import {
   User,
   UserRole,
@@ -283,6 +311,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     }
     checkSession();
+    fetchGroundsOnce()
+      .then((data) => {
+        if (data?.success && Array.isArray(data.grounds) && data.grounds.length > 0) {
+          setGrounds(data.grounds);
+        }
+      })
+      .catch(() => {});
+    fetchBookingsOnce()
+      .then((data) => {
+        if (data?.success && Array.isArray(data.bookings)) {
+          setBookings(data.bookings);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const logout = async () => {
@@ -633,34 +675,67 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Ground Operations
   const addGround = (groundData: Omit<Ground, 'id' | 'createdAt' | 'avgRating' | 'totalReviews'>): Ground => {
+    const tempId = `ground_${Date.now()}`;
     const newGround: Ground = {
       ...groundData,
-      id: `ground_${Date.now()}`,
+      id: tempId,
       avgRating: 5.0,
       totalReviews: 0,
       createdAt: new Date().toISOString()
     };
     setGrounds(prev => [newGround, ...prev]);
     addAuditLog('GROUND_CREATED', 'GROUND', newGround.id, `Ground "${newGround.name}" registered in ${newGround.area}`);
+
+    fetch('/api/grounds', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(groundData),
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data?.success && data.ground) {
+          setGrounds((prev) => prev.map((g) => (g.id === tempId ? data.ground : g)));
+        }
+      })
+      .catch((err) => console.error('Failed to persist new ground:', err));
+
     return newGround;
   };
 
   const updateGround = (id: string, updates: Partial<Ground>) => {
-    setGrounds(prev => {
-      const sanitizedUpdates = { ...updates };
-      if (sanitizedUpdates.amenities) {
-        sanitizedUpdates.amenities = Array.from(
-          new Set(sanitizedUpdates.amenities.map(normalizeAmenity).filter(Boolean))
-        );
-      }
-      return prev.map(g => g.id === id ? { ...g, ...sanitizedUpdates } : g);
-    });
+    const sanitizedUpdates = { ...updates };
+    if (sanitizedUpdates.amenities) {
+      sanitizedUpdates.amenities = Array.from(
+        new Set(sanitizedUpdates.amenities.map(normalizeAmenity).filter(Boolean))
+      );
+    }
+
+    setGrounds(prev => prev.map(g => g.id === id ? { ...g, ...sanitizedUpdates } : g));
     addAuditLog('GROUND_UPDATED', 'GROUND', id, `Ground settings updated`);
+
+    fetch(`/api/grounds/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(sanitizedUpdates),
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data?.success && data.ground) {
+          setGrounds((prev) => prev.map((g) => (g.id === id ? data.ground : g)));
+        }
+      })
+      .catch((err) => console.error('Failed to persist ground update:', err));
   };
 
   const toggleGroundStatus = (id: string, status: 'VERIFIED' | 'SUSPENDED' | 'PENDING') => {
     setGrounds(prev => prev.map(g => g.id === id ? { ...g, status } : g));
     addAuditLog(`GROUND_${status}`, 'GROUND', id, `Ground status changed to ${status}`);
+
+    fetch(`/api/grounds/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    }).catch((err) => console.error('Failed to update ground status:', err));
   };
 
   // Booking Operations

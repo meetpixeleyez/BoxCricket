@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { SlotPickerModal } from './SlotPickerModal';
 import { BookingCheckoutModal } from './BookingCheckoutModal';
+import { getGroundCurrentMinPrice } from '@/lib/slotPricing';
 
 interface GroundCardProps {
   ground: Ground;
@@ -28,7 +29,7 @@ export const GroundCard: React.FC<GroundCardProps> = ({ ground }) => {
   const [showCheckout, setShowCheckout] = useState(false);
   const [bookingDetails, setBookingDetails] = useState<any>(null);
 
-  const minPrice = Math.min(...ground.boxes.map(b => b.basePrice));
+  const minPrice = getGroundCurrentMinPrice(ground);
   const primaryImage = ground.images[0] || 'https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=800';
 
   const handleConfirmSlot = (details: any) => {
