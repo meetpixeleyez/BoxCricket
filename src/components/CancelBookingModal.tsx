@@ -7,10 +7,6 @@ import {
   Clock, 
   CheckCircle2, 
   ShieldCheck, 
-  RotateCcw, 
-  Info,
-  Calendar,
-  MapPin,
   Sparkles
 } from 'lucide-react';
 import { Booking } from '@/types';
@@ -48,19 +44,15 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
 
   // Calculate refund preview based on policy
   const refundPreview = useMemo(() => {
-    if (!booking) return { refundAmount: 0, refundPercent: 100, diffHours: 24 };
+    if (!booking) return { refundAmount: 0, refundPercent: 0, diffHours: 0 };
 
     try {
       const matchDateTime = new Date(`${booking.date}T${booking.startTime}:00`);
       const now = new Date();
       const diffHours = (matchDateTime.getTime() - now.getTime()) / (1000 * 60 * 60);
 
-      let refundPercent = 100; // Default to 100% if > 4 hours
-      const sortedTiers = [...(booking.refundPolicySnapshot || [
-        { hoursBefore: 12, refundPercent: 100 },
-        { hoursBefore: 4, refundPercent: 100 },
-        { hoursBefore: 0, refundPercent: 0 }
-      ])].sort((a, b) => b.hoursBefore - a.hoursBefore);
+      let refundPercent = 0;
+      const sortedTiers = [...(booking.refundPolicySnapshot || [])].sort((a, b) => b.hoursBefore - a.hoursBefore);
 
       for (const tier of sortedTiers) {
         if (diffHours >= tier.hoursBefore) {
@@ -72,7 +64,7 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
       const refundAmount = Math.round(((booking.advanceAmount || 0) * refundPercent) / 100);
       return { refundAmount, refundPercent, diffHours: Math.max(0, Math.round(diffHours)) };
     } catch (e) {
-      return { refundAmount: booking.advanceAmount || 0, refundPercent: 100, diffHours: 12 };
+      return { refundAmount: 0, refundPercent: 0, diffHours: 0 };
     }
   }, [booking]);
 

@@ -3,23 +3,13 @@
 import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useApp } from '@/context/AppContext';
-import { SURAT_AREAS } from '@/lib/mockData';
+import { SURAT_AREAS } from '@/lib/constants';
 import { 
   ShieldAlert, 
-  UserPlus, 
-  Building2, 
-  CheckCircle, 
-  XCircle, 
-  FileText, 
   Plus, 
-  Check, 
   X, 
-  Layers, 
-  DollarSign,
-  Users,
-  Activity
 } from 'lucide-react';
-import { Ground, TurfType } from '@/types';
+import { TurfType } from '@/types';
 
 function AdminCenterContent() {
   const searchParams = useSearchParams();
@@ -28,11 +18,8 @@ function AdminCenterContent() {
     currentUser, 
     grounds, 
     addGround, 
-    toggleGroundStatus, 
     bookings, 
     auditLogs, 
-    ledger, 
-    t 
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'ONBOARD' | 'GROUNDS' | 'AUDIT_LOGS' | 'METRICS'>('GROUNDS');
@@ -49,19 +36,20 @@ function AdminCenterContent() {
   const [showOnboardModal, setShowOnboardModal] = useState(false);
 
   // Form: Onboard Ground on behalf of owner
-  const [ownerPhone, setOwnerPhone] = useState('9825199999');
-  const [ownerName, setOwnerName] = useState('Dharmesh Patel');
+  const [ownerPhone, setOwnerPhone] = useState('');
+  const [ownerName, setOwnerName] = useState('');
   const [groundName, setGroundName] = useState('');
-  const [groundArea, setGroundArea] = useState('Mota Varachha');
-  const [groundAddress, setGroundAddress] = useState('Near Abrama Road, Mota Varachha, Surat');
-  const [groundPhone, setGroundPhone] = useState('9825199999');
+  const [groundArea, setGroundArea] = useState('');
+  const [groundAddress, setGroundAddress] = useState('');
+  const [groundPhone, setGroundPhone] = useState('');
   const [boxName, setBoxName] = useState('Box A (360 Netting)');
-  const [boxType, setBoxType] = useState<TurfType>('THREE_SIXTY');
+  const [boxType] = useState<TurfType>('THREE_SIXTY');
   const [boxPrice, setBoxPrice] = useState(850);
-  const [ownerUpi, setOwnerUpi] = useState('dharmeshbox@okaxis');
+  const [ownerUpi, setOwnerUpi] = useState('');
 
-  // Stats
-  const totalGMV = bookings.reduce((acc, b) => acc + b.totalAmount, 0);
+  // Stats (only confirmed or completed bookings count toward GMV)
+  const settledBookings = bookings.filter((b) => b.status === 'CONFIRMED' || b.status === 'COMPLETED');
+  const totalGMV = settledBookings.reduce((acc, b) => acc + b.totalAmount, 0);
   const totalCommission = Math.round((totalGMV * 5) / 100);
 
   const handleOnboardSubmit = (e: React.FormEvent) => {
@@ -78,13 +66,9 @@ function AdminCenterContent() {
       addressLine: groundAddress,
       area: groundArea,
       city: 'Surat',
-      state: 'Gujarat',
-      pincode: '394101',
-      lat: 21.24,
-      lng: 72.88,
+      state: '',
       amenities: ['Night Floodlights', 'Pavilion Dugout', 'RO Drinking Water', 'Parking'],
-      status: 'VERIFIED',
-      images: ['https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=1000'],
+      images: [],
       boxes: [
         {
           id: `box_${Date.now()}`,
@@ -96,7 +80,7 @@ function AdminCenterContent() {
           maxPlayers: 14,
           basePrice: boxPrice,
           slotMinutes: 60,
-          images: ['https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=800'],
+          images: [],
           isActive: true,
           schedules: [
             { dayOfWeek: 1, openTime: '06:00', closeTime: '02:00', pricePerHour: boxPrice }
@@ -210,35 +194,13 @@ function AdminCenterContent() {
                 <div>
                   <div className="flex items-center space-x-2">
                     <h4 className="font-bold text-white text-sm">{g.name}</h4>
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      g.status === 'VERIFIED' ? 'bg-emerald-500/20 text-emerald-400' :
-                      g.status === 'SUSPENDED' ? 'bg-rose-500/20 text-rose-400' : 'bg-amber-500/20 text-amber-400'
-                    }`}>
-                      {g.status}
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400">
+                      LIVE
                     </span>
                   </div>
                   <p className="text-slate-400 mt-0.5">
                     {g.area}, Surat • Owner: {g.ownerName} ({g.phone}) • {g.boxes.length} Box(es)
                   </p>
-                </div>
-
-                <div className="flex items-center space-x-2">
-                  {g.status !== 'VERIFIED' && (
-                    <button
-                      onClick={() => toggleGroundStatus(g.id, 'VERIFIED')}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold"
-                    >
-                      Verify / Activate
-                    </button>
-                  )}
-                  {g.status !== 'SUSPENDED' && (
-                    <button
-                      onClick={() => toggleGroundStatus(g.id, 'SUSPENDED')}
-                      className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500 text-rose-300 hover:text-white font-bold"
-                    >
-                      Suspend
-                    </button>
-                  )}
                 </div>
               </div>
             ))}

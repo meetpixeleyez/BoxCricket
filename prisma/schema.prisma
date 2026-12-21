@@ -36,12 +36,6 @@ enum TurfType {
   THREE_SIXTY
 }
 
-enum GroundStatus {
-  PENDING
-  VERIFIED
-  SUSPENDED
-}
-
 enum AdvanceType {
   PERCENT
   FIXED
@@ -59,6 +53,7 @@ enum PaymentStatus {
   UNPAID
   ADVANCE_PAID
   FULLY_PAID
+  REFUND_DUE
   REFUNDED
 }
 
@@ -95,7 +90,7 @@ model User {
   city         String      @default("Surat")
   playingRole  PlayingRole @default(ALL_ROUNDER) @map("playing_role")
   skillLevel   SkillLevel  @default(INTERMEDIATE) @map("skill_level")
-  homeArea     String      @default("Adajan") @map("home_area")
+  homeArea     String      @default("") @map("home_area")
   isBlocked    Boolean     @default(false) @map("is_blocked")
   createdAt    DateTime    @default(now()) @map("created_at")
   updatedAt    DateTime    @updatedAt @map("updated_at")
@@ -123,14 +118,11 @@ model Ground {
   phone            String
   addressLine      String       @map("address_line")
   area             String
-  city             String       @default("Surat")
-  state            String       @default("Gujarat")
-  pincode          String       @default("394101")
-  lat              Float
-  lng              Float
+  city             String       @default("")
+  state            String       @default("")
+  mapUrl           String?      @map("map_url")
   amenities        Json         @default("[]")
-  status           GroundStatus @default(PENDING)
-  avgRating        Float                 @default(5.0) @map("avg_rating")
+  avgRating        Float                 @default(0) @map("avg_rating")
   totalReviews     Int                   @default(0) @map("total_reviews")
   images           Json                  @default("[]")
 
@@ -226,6 +218,11 @@ model Booking {
   holdExpiresAt        DateTime?     @map("hold_expires_at")
   cancellationReason   String?       @map("cancellation_reason")
   refundAmount         Int?          @map("refund_amount")
+  bookingSource        String        @default("ONLINE") @map("booking_source")
+  paymentMode          String?       @map("payment_mode")
+  offlinePlayerName    String?       @map("offline_player_name")
+  offlinePlayerPhone   String?       @map("offline_player_phone")
+  notes                String?       @db.Text
   createdAt            DateTime      @default(now()) @map("created_at")
 
   box                  Box           @relation(fields: [boxId], references: [id])
@@ -280,6 +277,24 @@ model TeamPost {
   createdAt     DateTime       @default(now()) @map("created_at")
 
   @@map("team_posts")
+}
+
+model JoinRequest {
+  id            String      @id @default(uuid())
+  senderId      String      @map("sender_id")
+  senderName    String      @map("sender_name")
+  senderPhone   String      @map("sender_phone")
+  senderRole    PlayingRole @default(ALL_ROUNDER) @map("sender_role")
+  senderSkill   SkillLevel  @default(INTERMEDIATE) @map("sender_skill")
+  receiverId    String      @map("receiver_id")
+  targetPostId  String      @map("target_post_id")
+  postType      String      @map("post_type") // AVAILABILITY | TEAM_POST
+  message       String?     @db.Text
+  rejectMessage String?     @map("reject_message") @db.Text
+  status        String      @default("PENDING") // PENDING | ACCEPTED | REJECTED
+  createdAt     DateTime    @default(now()) @map("created_at")
+
+  @@map("join_requests")
 }
 
 // ----------------------------------------------------

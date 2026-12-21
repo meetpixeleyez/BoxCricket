@@ -88,16 +88,12 @@ export async function PATCH(req: NextRequest) {
           upiId: paymentSettings.upiId || '',
           upiName: paymentSettings.upiName || updatedUser.name,
           qrImageUrl: paymentSettings.qrImageUrl || '',
-          advanceEnabled: paymentSettings.advanceEnabled ?? true,
+          advanceEnabled: paymentSettings.advanceEnabled ?? false,
           advanceType: paymentSettings.advanceType || 'PERCENT',
-          advanceValue: Number(paymentSettings.advanceValue) || 30,
+          advanceValue: paymentSettings.advanceValue !== undefined ? Number(paymentSettings.advanceValue) : 0,
           refundTiers: Array.isArray(paymentSettings.refundTiers)
             ? paymentSettings.refundTiers
-            : [
-                { hoursBefore: 12, refundPercent: 30 },
-                { hoursBefore: 3, refundPercent: 20 },
-                { hoursBefore: 0, refundPercent: 0 },
-              ],
+            : [],
         },
       });
     }

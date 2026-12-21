@@ -59,16 +59,16 @@ export async function POST(req: NextRequest) {
     const now = new Date();
     const holdExpiresAt = new Date(now.getTime() + 5 * 60 * 1000); // 5-minute checkout hold
 
-    // Ensure referenced ground & box exist in DB (auto-skip if mock-only ID)
-    const boxRecord = await prisma.box.findUnique({ where: { id: boxId } });
+    // Ensure referenced box and live ground exist in DB
+    const boxRecord = await prisma.box.findUnique({
+      where: { id: boxId },
+      select: { id: true },
+    });
     if (!boxRecord) {
-      // Fallback for non-DB mock boxes: return synthetic hold so UI continues smoothly
-      return NextResponse.json({
-        success: true,
-        isLocalMock: true,
-        holdId: `HOLD-${Date.now()}`,
-        holdExpiresAt: holdExpiresAt.toISOString(),
-      });
+      return NextResponse.json(
+        { success: false, message: 'Selected box was not found. Please refresh the page and try again.' },
+        { status: 404 }
+      );
     }
 
     const result = await prisma.$transaction(

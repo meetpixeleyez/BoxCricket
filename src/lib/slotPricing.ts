@@ -31,14 +31,14 @@ export const getSlotPriceForBox = (
   dayOfWeek: number,
   slotStart24: string
 ): SlotPricingResult => {
-  if (!box) return { price: 800, rateType: 'BASE' };
+  if (!box) return { price: 0, rateType: 'BASE' };
 
   const schedule =
     box.schedules?.find((s) => s.dayOfWeek === dayOfWeek) ||
     box.schedules?.[0];
 
   if (!schedule) {
-    return { price: box.basePrice || 800, rateType: 'BASE' };
+    return { price: box.basePrice || 0, rateType: 'BASE' };
   }
 
   const slotMin = toMinutes(slotStart24);
@@ -82,7 +82,7 @@ export const getSlotPriceForBox = (
   }
 
   return {
-    price: schedule.pricePerHour || box.basePrice || 800,
+    price: schedule.pricePerHour || box.basePrice || 0,
     rateType: 'BASE',
   };
 };
@@ -91,7 +91,7 @@ export const getSlotPriceForBox = (
  * Returns the active hourly price for a box at the given date/time (defaults to now).
  */
 export const getCurrentBoxPrice = (box: Box | undefined, now: Date = new Date()): number => {
-  if (!box) return 800;
+  if (!box) return 0;
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
   return getSlotPriceForBox(box, now.getDay(), `${hh}:${mm}`).price;
@@ -101,6 +101,7 @@ export const getCurrentBoxPrice = (box: Box | undefined, now: Date = new Date())
  * Returns the lowest active hourly price across all boxes in a ground at the given date/time.
  */
 export const getGroundCurrentMinPrice = (ground: Ground | undefined, now: Date = new Date()): number => {
-  if (!ground?.boxes || ground.boxes.length === 0) return 800;
-  return Math.min(...ground.boxes.map((b) => getCurrentBoxPrice(b, now)));
+  const activeBoxes = (ground?.boxes || []).filter((b) => b.isActive !== false);
+  if (activeBoxes.length === 0) return 0;
+  return Math.min(...activeBoxes.map((b) => getCurrentBoxPrice(b, now)));
 };

@@ -3,23 +3,12 @@
 import React, { useState, useMemo } from 'react';
 import { 
   Search, 
-  Filter, 
   Calendar, 
   Clock, 
   Phone, 
   MessageSquare, 
-  CheckCircle2, 
-  XCircle, 
   AlertCircle, 
-  Check, 
-  Download, 
-  ArrowUpDown,
-  Banknote,
-  DollarSign,
-  Layers,
-  ChevronDown,
-  User,
-  Plus,
+  Plus, 
   X
 } from 'lucide-react';
 import { Ground, Booking } from '@/types';

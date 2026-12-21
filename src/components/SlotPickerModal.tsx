@@ -6,16 +6,11 @@ import {
   ChevronRight, 
   Clock, 
   Calendar, 
-  MapPin, 
   ShieldCheck, 
   Lock, 
-  Check, 
-  Sparkles,
-  Info,
   Sun,
   Sunset,
   Moon,
-  Flame,
   Layers,
   CheckCircle2,
   RotateCcw
@@ -160,7 +155,7 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
     const openTimeStr = schedule?.openTime || '06:00';
     const closeTimeStr = schedule?.closeTime || '01:00';
     const intervalMinutes = activeBox?.slotMinutes || 60;
-    const slotPrice = schedule?.pricePerHour || activeBox?.basePrice || 800;
+    const slotPrice = schedule?.pricePerHour || activeBox?.basePrice || 0;
     const dateStr = selectedDate.dateStr;
 
     // Helper to check if slot time is in the past for today or past dates
@@ -225,7 +220,9 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
     const [ch, cm] = closeTimeStr.split(':').map(Number);
     const startTotal = (oh || 0) * 60 + (om || 0);
     let endTotal = (ch || 0) * 60 + (cm || 0);
-    if (endTotal <= startTotal) {
+    if (openTimeStr === '00:00' && closeTimeStr === '23:59') {
+      endTotal = 24 * 60;
+    } else if (endTotal <= startTotal) {
       endTotal += 24 * 60;
     }
 
@@ -291,11 +288,7 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
     if (ground.paymentSettings?.refundTiers && ground.paymentSettings.refundTiers.length > 0) {
       return [...ground.paymentSettings.refundTiers].sort((a, b) => b.hoursBefore - a.hoursBefore);
     }
-    return [
-      { hoursBefore: 12, refundPercent: 30 },
-      { hoursBefore: 3, refundPercent: 20 },
-      { hoursBefore: 0, refundPercent: 0 }
-    ];
+    return [];
   }, [ground.paymentSettings?.refundTiers]);
 
   if (!isOpen) return null;
@@ -311,8 +304,14 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
 
   const selectedSlotsList = slots.filter(s => selectedSlotIds.includes(s.id) && !s.isBooked && !s.isPast);
   const totalAmount = selectedSlotsList.reduce((acc, s) => acc + s.price, 0);
-  const advancePercent = ground.paymentSettings?.advanceValue || 30;
-  const advancePayable = Math.round((totalAmount * advancePercent) / 100);
+  const advanceEnabled = ground.paymentSettings?.advanceEnabled ?? false;
+  const advanceType = ground.paymentSettings?.advanceType || 'PERCENT';
+  const advanceValue = advanceEnabled ? (ground.paymentSettings?.advanceValue ?? 0) : 0;
+  const advancePayable = !advanceEnabled || advanceValue <= 0
+    ? 0
+    : advanceType === 'FIXED'
+    ? Math.min(totalAmount, advanceValue)
+    : Math.round((totalAmount * advanceValue) / 100);
   const balanceAmount = totalAmount - advancePayable;
 
   const handleProceed = async () => {
@@ -710,15 +709,20 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
                 </div>
               </div>
 
-              <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-emerald-800 font-bold bg-emerald-50/80 px-2.5 py-1.5 rounded-xl">
-                <span className="flex items-center space-x-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                  <span>Match Ball & Stumps Provided Free</span>
-                </span>
-                <span className="text-[9.5px] uppercase font-black bg-white px-2 py-0.5 rounded text-emerald-800 border border-emerald-200 shadow-2xs">
-                  Included
-                </span>
-              </div>
+              {ground.amenities?.some((a) => {
+                const lower = a.toLowerCase();
+                return lower.includes('bat') || lower.includes('ball') || lower.includes('rental');
+              }) && (
+                <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-emerald-800 font-bold bg-emerald-50/80 px-2.5 py-1.5 rounded-xl">
+                  <span className="flex items-center space-x-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                    <span>Bat & Ball Rental Included</span>
+                  </span>
+                  <span className="text-[9.5px] uppercase font-black bg-white px-2 py-0.5 rounded text-emerald-800 border border-emerald-200 shadow-2xs">
+                    Included
+                  </span>
+                </div>
+              )}
             </div>
           )}
 
@@ -753,7 +757,11 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
                   </div>
                   <div>
                     <div className="flex items-center space-x-2">
-                      <span className="text-xs font-bold text-slate-900">Pay Advance ({advancePercent}%)</span>
+                      <span className="text-xs font-bold text-slate-900">
+                        {advanceType === 'FIXED'
+                          ? `Pay Advance (₹${advanceValue} Fixed)`
+                          : `Pay Advance (${advanceValue}%)`}
+                      </span>
                       <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold uppercase">
                         Most Popular
                       </span>

@@ -2,17 +2,9 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { Ground, Box } from '@/types';
-import { useApp } from '@/context/AppContext';
+import { Ground } from '@/types';
 import { 
   Star, 
-  MapPin, 
-  Sparkles, 
-  ShieldCheck, 
-  Zap, 
-  Users, 
-  Phone,
-  CalendarCheck,
   Calendar
 } from 'lucide-react';
 import { SlotPickerModal } from './SlotPickerModal';
@@ -24,13 +16,12 @@ interface GroundCardProps {
 }
 
 export const GroundCard: React.FC<GroundCardProps> = ({ ground }) => {
-  const { t } = useApp();
   const [showSlotPicker, setShowSlotPicker] = useState(false);
   const [showCheckout, setShowCheckout] = useState(false);
   const [bookingDetails, setBookingDetails] = useState<any>(null);
 
   const minPrice = getGroundCurrentMinPrice(ground);
-  const primaryImage = ground.images[0] || 'https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=800';
+  const primaryImage = ground.images?.[0] || '';
 
   const handleConfirmSlot = (details: any) => {
     setBookingDetails(details);
@@ -44,26 +35,39 @@ export const GroundCard: React.FC<GroundCardProps> = ({ ground }) => {
         
         {/* Image & Badges */}
         <div className="relative h-44 w-full overflow-hidden bg-slate-900">
-          <img
-            src={primaryImage}
-            alt={ground.name}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-          />
+          {primaryImage ? (
+            <img
+              src={primaryImage}
+              alt={ground.name}
+              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+            />
+          ) : (
+            <div className="w-full h-full bg-gradient-to-br from-emerald-950 via-emerald-900 to-slate-900 flex flex-col items-center justify-center text-emerald-200/80">
+              <span className="text-3xl mb-1">🏏</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider">No Turf Photo</span>
+            </div>
+          )}
 
           {/* Rating Badge */}
           <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-white/90 backdrop-blur-md text-slate-900 font-extrabold text-xs flex items-center space-x-1 shadow-md">
             <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
-            <span>{ground.avgRating}</span>
-            <span className="text-slate-400 font-normal">({ground.totalReviews})</span>
+            {ground.totalReviews > 0 ? (
+              <>
+                <span>{ground.avgRating}</span>
+                <span className="text-slate-400 font-normal">({ground.totalReviews})</span>
+              </>
+            ) : (
+              <span>New</span>
+            )}
           </div>
 
           {/* Area Tag */}
           <div className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-md text-white font-bold text-xs shadow-md">
-            {ground.area} • 1.8 km
+            {ground.area}
           </div>
 
-          {/* Open Status */}
-          <div className="absolute bottom-3 left-3 px-2.5 py-0.5 rounded-full bg-emerald-950/80 backdrop-blur-md text-emerald-300 font-bold text-[11px] flex items-center space-x-1.5 border border-emerald-500/30">
+          {/* Status Badge */}
+          <div className="absolute bottom-3 left-3 px-2.5 py-0.5 rounded-full backdrop-blur-md font-bold text-[11px] flex items-center space-x-1.5 border bg-emerald-950/80 text-emerald-300 border-emerald-500/30">
             <span className="w-2 h-2 rounded-full bg-emerald-400" />
             <span>Open for play</span>
           </div>
@@ -85,22 +89,27 @@ export const GroundCard: React.FC<GroundCardProps> = ({ ground }) => {
               </div>
               <div className="text-right">
                 <span className="text-base font-black text-emerald-800">
-                  ₹{minPrice}<span className="text-[10px] font-normal text-slate-400">/hr</span>
+                  {minPrice > 0 ? (
+                    <>₹{minPrice}<span className="text-[10px] font-normal text-slate-400">/hr</span></>
+                  ) : (
+                    <span className="text-xs font-bold text-slate-500">Rates TBD</span>
+                  )}
                 </span>
               </div>
             </div>
 
-            {/* Tags */}
+            {/* Dynamic Tags from registered boxes & amenities */}
             <div className="flex flex-wrap gap-1.5 mt-2.5">
-              <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-[10px] font-bold text-slate-700">
-                360° Net
-              </span>
-              <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-[10px] font-bold text-slate-700">
-                Floodlights
-              </span>
-              <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-[10px] font-bold text-slate-700">
-                Open Box
-              </span>
+              {Array.from(new Set(ground.boxes.map((b) => b.type))).map((type) => (
+                <span key={type} className="px-2.5 py-1 rounded-lg bg-slate-100 text-[10px] font-bold text-slate-700">
+                  {type === 'THREE_SIXTY' ? '360° Net' : type === 'CLOSED' ? 'Covered Roof' : 'Open Box'}
+                </span>
+              ))}
+              {ground.amenities.slice(0, 2).map((amenity) => (
+                <span key={amenity} className="px-2.5 py-1 rounded-lg bg-slate-100 text-[10px] font-bold text-slate-700">
+                  {amenity}
+                </span>
+              ))}
             </div>
           </div>
 

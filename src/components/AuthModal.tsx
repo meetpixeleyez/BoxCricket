@@ -2,22 +2,17 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { 
-  Phone, 
   ShieldCheck, 
   ArrowRight, 
-  Sparkles, 
   X, 
   Loader2, 
   CheckCircle2, 
   User, 
   Building2, 
-  Trophy, 
   RefreshCw,
   AlertCircle,
   MessageSquare,
-  Shield,
   Check,
-  Award,
   Zap
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
@@ -36,7 +31,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onSuccess,
   initialMode = 'SIGN_IN'
 }) => {
-  const { setCurrentUser, setAvailableRoles } = useApp();
+  const { setCurrentUser, setAvailableRoles, localities, grounds, bookings } = useApp();
+
+  const ratedGrounds = grounds.filter((g) => g.totalReviews > 0 && g.avgRating > 0);
+  const avgPlatformRating = ratedGrounds.length > 0
+    ? (ratedGrounds.reduce((sum, g) => sum + g.avgRating, 0) / ratedGrounds.length).toFixed(1)
+    : null;
 
   // Mode: 'SIGN_IN' | 'SIGN_UP' | 'OTP'
   const [mode, setMode] = useState<'SIGN_IN' | 'SIGN_UP' | 'OTP'>('SIGN_IN');
@@ -44,7 +44,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
   const [name, setName] = useState('');
   const [role, setRole] = useState<UserRole>('PLAYER');
-  const [preferredArea, setPreferredArea] = useState('Mota Varachha');
+  const [preferredArea, setPreferredArea] = useState('');
   const [agreeTerms, setAgreeTerms] = useState(true);
   
   const [loading, setLoading] = useState(false);
@@ -120,7 +120,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setPhone(phoneToUse);
       }
       
-      setDevOtpHint(data.devOtp || '123456');
+      setDevOtpHint(data.devOtp || null);
       setMode('OTP');
       setTimer(60);
       setCanResend(false);
@@ -185,6 +185,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           name: name.trim() || undefined,
           role,
           city: 'Surat',
+          homeArea: preferredArea.trim() || undefined,
         }),
       });
 
@@ -358,56 +359,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </button>
             </div>
 
-            {/* Quick Demo Test Logins */}
-            <div className="pt-2">
-              <span className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5 text-center">
-                Quick 1-Click Demo Accounts
-              </span>
-              <div className="grid grid-cols-3 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => { setPhone('9876543210'); handleSendOtp('9876543210'); }}
-                  className="p-1.5 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200 text-center transition-all text-xs"
-                >
-                  <div className="font-bold text-slate-800">Hardik</div>
-                  <div className="text-[10px] text-emerald-600 font-medium">🏏 Player</div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setPhone('9876543211'); handleSendOtp('9876543211'); }}
-                  className="p-1.5 rounded-xl bg-slate-50 hover:bg-amber-50 border border-slate-200 text-center transition-all text-xs"
-                >
-                  <div className="font-bold text-slate-800">Rajesh</div>
-                  <div className="text-[10px] text-amber-600 font-medium">🏟️ Owner</div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setPhone('9876543212'); handleSendOtp('9876543212'); }}
-                  className="p-1.5 rounded-xl bg-slate-50 hover:bg-rose-50 border border-slate-200 text-center transition-all text-xs"
-                >
-                  <div className="font-bold text-slate-800">Admin</div>
-                  <div className="text-[10px] text-rose-600 font-medium">🛡️ Admin</div>
-                </button>
-              </div>
-            </div>
-
             {/* Stats Card */}
             <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-around text-center">
               <div>
-                <div className="text-sm font-black text-slate-900">120+</div>
-                <div className="text-[10px] text-slate-500 font-medium">Surat Turfs</div>
+                <div className="text-sm font-black text-slate-900">{grounds.length}</div>
+                <div className="text-[10px] text-slate-500 font-medium">Registered Turfs</div>
               </div>
               <div className="w-px h-6 bg-slate-200" />
               <div>
-                <div className="text-sm font-black text-slate-900">25k+</div>
-                <div className="text-[10px] text-slate-500 font-medium">Box Matches</div>
+                <div className="text-sm font-black text-slate-900">{bookings.length}</div>
+                <div className="text-[10px] text-slate-500 font-medium">Box Bookings</div>
               </div>
               <div className="w-px h-6 bg-slate-200" />
               <div>
                 <div className="text-sm font-black text-slate-900 flex items-center justify-center">
-                  4.9 <span className="text-amber-500 ml-0.5">★</span>
+                  {avgPlatformRating ? (
+                    <>
+                      {avgPlatformRating} <span className="text-amber-500 ml-0.5">★</span>
+                    </>
+                  ) : (
+                    'New'
+                  )}
                 </div>
-                <div className="text-[10px] text-slate-500 font-medium">Player Rating</div>
+                <div className="text-[10px] text-slate-500 font-medium">Avg Rating</div>
               </div>
             </div>
 
@@ -540,7 +514,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <span className="text-[10px] text-emerald-600 font-semibold">✈ Surat Local</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {['Mota Varachha', 'Adajan', 'Vesu', 'Katargam', 'Pal'].map((area) => (
+                {localities.slice(0, 8).map((area) => (
                   <button
                     key={area}
                     type="button"
@@ -555,20 +529,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </button>
                 ))}
               </div>
-            </div>
-
-            {/* Perk Banner */}
-            <div className="p-2.5 rounded-2xl bg-amber-50/80 border border-amber-200 flex items-center justify-between text-xs">
-              <div className="flex items-center space-x-2">
-                <Award className="w-5 h-5 text-amber-600 flex-shrink-0" />
-                <div>
-                  <div className="font-bold text-slate-900">Surat Box League 2026</div>
-                  <div className="text-[10px] text-slate-500">Get early player registration perk</div>
-                </div>
-              </div>
-              <span className="px-2 py-0.5 rounded-md bg-amber-200/80 text-[10px] font-black text-amber-900 uppercase">
-                FREE PASS
-              </span>
             </div>
 
             {/* Checkbox Terms */}

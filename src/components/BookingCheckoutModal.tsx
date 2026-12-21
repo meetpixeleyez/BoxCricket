@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
+import QRCode from 'qrcode';
 import { Ground, Box, Booking } from '@/types';
 import { useApp } from '@/context/AppContext';
 import { 
@@ -9,15 +10,8 @@ import {
   CheckCircle, 
   Copy, 
   Check, 
-  ShieldCheck, 
   Clock, 
-  AlertTriangle, 
-  QrCode, 
-  ExternalLink,
-  MapPin,
-  Phone,
   Ticket,
-  Sparkles,
   ChevronRight,
   Share2
 } from 'lucide-react';
@@ -53,12 +47,17 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
 
   const activeBox = bookingDetails?.box || box;
   const date = bookingDetails?.date || propDate || getTodayDateString();
-  const startTime = bookingDetails?.slots?.[0]?.startTime || propStartTime || '20:00';
-  const endTime = bookingDetails?.slots?.[bookingDetails.slots.length - 1]?.endTime || propEndTime || '22:00';
-  const totalAmount = bookingDetails?.totalAmount || propTotalAmount || 1800;
+  const startTime = bookingDetails?.slots?.[0]?.startTime || propStartTime || '';
+  const endTime = bookingDetails?.slots?.[bookingDetails.slots.length - 1]?.endTime || propEndTime || '';
+  const totalAmount = bookingDetails?.totalAmount ?? propTotalAmount ?? 0;
+  const fallbackAdvanceVal = ground.paymentSettings?.advanceEnabled ? (ground.paymentSettings?.advanceValue ?? 0) : 0;
+  const fallbackAdvanceAmount =
+    ground.paymentSettings?.advanceType === 'FIXED'
+      ? Math.min(totalAmount, fallbackAdvanceVal)
+      : Math.round((totalAmount * fallbackAdvanceVal) / 100);
   const advanceAmount = bookingDetails?.advancePayable !== undefined 
     ? bookingDetails.advancePayable 
-    : (ground.paymentSettings?.advanceEnabled ? Math.round((totalAmount * 30) / 100) : 0);
+    : fallbackAdvanceAmount;
   const balanceAmount = totalAmount - advanceAmount;
   const holdId: string | undefined = bookingDetails?.holdId;
   const holdExpiresAt: string | undefined = bookingDetails?.holdExpiresAt;
@@ -129,7 +128,8 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
   };
 
   const handleCopyUPI = () => {
-    const upiId = ground.paymentSettings?.upiId || 'royalboxcricket@okhdfcbank';
+    const upiId = ground.paymentSettings?.upiId?.trim() || '';
+    if (!upiId) return;
     navigator.clipboard.writeText(upiId);
     setCopiedUpi(true);
     setTimeout(() => setCopiedUpi(false), 2000);
@@ -158,13 +158,14 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
     setErrorMsg('');
 
     try {
+      let confirmedId: string | undefined = holdId;
       if (holdId) {
         const res = await fetch('/api/bookings/confirm', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             holdId,
-            utr: cleanedUtr || 'UPI-REF-AUTO',
+            utr: cleanedUtr || undefined,
             paymentStatus: advanceAmount > 0 ? 'ADVANCE_PAID' : 'UNPAID',
           }),
         });
@@ -174,9 +175,11 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
           setIsSubmitting(false);
           return;
         }
+        confirmedId = data.booking?.id || holdId;
       }
 
       const newBooking = createBooking({
+        id: confirmedId,
         boxId: activeBox.id,
         boxName: activeBox.name,
         groundId: ground.id,
@@ -191,12 +194,8 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
         advanceAmount,
         balanceAmount,
         paymentStatus: advanceAmount > 0 ? 'ADVANCE_PAID' : 'UNPAID',
-        utr: cleanedUtr || 'UPI-REF-AUTO',
-        refundPolicySnapshot: ground.paymentSettings?.refundTiers || [
-          { hoursBefore: 12, refundPercent: 30 },
-          { hoursBefore: 3, refundPercent: 20 },
-          { hoursBefore: 0, refundPercent: 0 }
-        ]
+        utr: cleanedUtr || undefined,
+        refundPolicySnapshot: ground.paymentSettings?.refundTiers || []
       });
 
       setConfirmedBooking(newBooking);
@@ -207,8 +206,30 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
     }
   };
 
-  const upiId = ground.paymentSettings?.upiId || 'royalboxcricket@okhdfcbank';
-  const qrUrl = ground.paymentSettings?.qrImageUrl || `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(ground.name)}&am=${advanceAmount}`;
+  const upiId = ground.paymentSettings?.upiId?.trim() || '';
+  const storedQrUrl = ground.paymentSettings?.qrImageUrl?.trim() || '';
+  const [generatedQrUrl, setGeneratedQrUrl] = useState<string>('');
+
+  useEffect(() => {
+    if (storedQrUrl || !upiId) {
+      setGeneratedQrUrl('');
+      return;
+    }
+    let cancelled = false;
+    const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(ground.name)}&am=${advanceAmount}&cu=INR`;
+    QRCode.toDataURL(upiUri, { width: 250, margin: 2 })
+      .then((dataUrl) => {
+        if (!cancelled) setGeneratedQrUrl(dataUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setGeneratedQrUrl('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [storedQrUrl, upiId, ground.name, advanceAmount]);
+
+  const qrUrl = storedQrUrl || generatedQrUrl;
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto animate-in fade-in">
@@ -263,7 +284,7 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
                   Match Slot Reserved!
                 </h2>
                 <p className="text-xs text-slate-500 mt-1">
-                  We've sent the confirmation SMS to +91 {currentUser.phone}
+                  Booking confirmed for +91 {currentUser.phone}
                 </p>
               </div>
 
@@ -334,33 +355,40 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
               </div>
 
               {/* QR Code */}
-              <div className="p-4 rounded-3xl bg-white border border-slate-200 text-center shadow-sm space-y-3">
-                <div className="text-xs font-bold text-slate-700">
-                  Scan to Pay Owner Directly (GPay / PhonePe / Paytm)
-                </div>
+              {qrUrl ? (
+                <div className="p-4 rounded-3xl bg-white border border-slate-200 text-center shadow-sm space-y-3">
+                  <div className="text-xs font-bold text-slate-700">
+                    Scan to Pay Owner Directly (GPay / PhonePe / Paytm)
+                  </div>
 
-                <div className="w-44 h-44 mx-auto p-2 bg-white rounded-2xl border-2 border-slate-200 shadow-sm flex items-center justify-center">
-                  <img
-                    src={qrUrl}
-                    alt="Owner UPI QR"
-                    className="w-full h-full object-contain rounded-xl"
-                  />
-                </div>
+                  <div className="w-44 h-44 mx-auto p-2 bg-white rounded-2xl border-2 border-slate-200 shadow-sm flex items-center justify-center">
+                    <img
+                      src={qrUrl}
+                      alt="Owner UPI QR"
+                      className="w-full h-full object-contain rounded-xl"
+                    />
+                  </div>
 
-                {/* Copy UPI ID */}
-                <div className="flex items-center justify-center space-x-2">
-                  <span className="text-xs font-mono text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg">
-                    {upiId}
-                  </span>
-                  <button
-                    onClick={handleCopyUPI}
-                    className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center space-x-1"
-                  >
-                    {copiedUpi ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedUpi ? 'Copied!' : 'Copy'}</span>
-                  </button>
+                  {upiId && (
+                    <div className="flex items-center justify-center space-x-2">
+                      <span className="text-xs font-mono text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg">
+                        {upiId}
+                      </span>
+                      <button
+                        onClick={handleCopyUPI}
+                        className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center space-x-1"
+                      >
+                        {copiedUpi ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedUpi ? 'Copied!' : 'Copy'}</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
-              </div>
+              ) : (
+                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-semibold text-center">
+                  Owner has not configured UPI payment details yet. Please contact the turf owner ({ground.phone}) before paying advance.
+                </div>
+              )}
 
               {/* UTR Input */}
               <div>

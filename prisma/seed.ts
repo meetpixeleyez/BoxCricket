@@ -1,4 +1,4 @@
-import { PrismaClient, UserRole, TurfType, GroundStatus } from '@prisma/client';
+import { PrismaClient, UserRole, TurfType } from '@prisma/client';
 
 const prisma = new PrismaClient();
 
@@ -73,12 +73,8 @@ async function main() {
         area: 'Mota Varachha',
         city: 'Surat',
         state: 'Gujarat',
-        pincode: '394105',
-        lat: 21.2415,
-        lng: 72.8862,
-        status: GroundStatus.VERIFIED,
-        avgRating: 4.8,
-        totalReviews: 42,
+        avgRating: 0,
+        totalReviews: 0,
         amenities: ['Floodlights', 'Dugout', 'Drinking Water', 'Parking', 'Changing Room', 'Live Commentary Box'],
         images: [
           'https://images.unsplash.com/photo-1531415074868-036b1c5f53ec?w=800',

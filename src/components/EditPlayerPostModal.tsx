@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   X, 
-  Users, 
   MapPin, 
   Calendar, 
   Clock, 
@@ -15,7 +14,6 @@ import {
   Phone,
   ChevronDown,
   AlertCircle,
-  Sparkles
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { AvailabilityPost, TeamPost, PlayingRole } from '@/types';
@@ -52,7 +50,7 @@ export const EditPlayerPostModal: React.FC<EditPlayerPostModalProps> = ({
   soloPost,
   teamPost
 }) => {
-  const { currentUser, grounds, updateAvailabilityPost, updateTeamPost } = useApp();
+  const { currentUser, grounds, localities, updateAvailabilityPost, updateTeamPost } = useApp();
 
   // Dynamically extract unique localities with active registered box grounds
   const registeredBoxAreas = useMemo(() => {
@@ -63,8 +61,8 @@ export const EditPlayerPostModal: React.FC<EditPlayerPostModalProps> = ({
       }
     });
     const list = Array.from(areaSet);
-    return list.length > 0 ? list.sort() : ['Mota Varachha', 'Adajan', 'Vesu', 'Katargam', 'Pal'];
-  }, [grounds]);
+    return list.length > 0 ? list.sort() : localities;
+  }, [grounds, localities]);
 
   // Shared Contact Calling Phone (Clean 10-digit number without +91)
   const [contactPhone, setContactPhone] = useState('');
@@ -81,7 +79,7 @@ export const EditPlayerPostModal: React.FC<EditPlayerPostModalProps> = ({
 
   // Solo Form State
   const [playerRole, setPlayerRole] = useState<PlayingRole>('ALL_ROUNDER');
-  const [centerArea, setCenterArea] = useState('Mota Varachha');
+  const [centerArea, setCenterArea] = useState('');
   const [isAreaDropdownOpen, setIsAreaDropdownOpen] = useState(false);
   const [areaSearchQuery, setAreaSearchQuery] = useState('');
   const [soloDate, setSoloDate] = useState('');
@@ -121,7 +119,7 @@ export const EditPlayerPostModal: React.FC<EditPlayerPostModalProps> = ({
       }
     } else if (postType === 'SOLO' && soloPost) {
       setPlayerRole(soloPost.role || 'ALL_ROUNDER');
-      setCenterArea(soloPost.centerArea || 'Mota Varachha');
+      setCenterArea(soloPost.centerArea || '');
       
       // If date is in past, default to today
       const validDate = soloPost.date && soloPost.date >= currentToday ? soloPost.date : currentToday;
@@ -218,8 +216,6 @@ export const EditPlayerPostModal: React.FC<EditPlayerPostModalProps> = ({
         neededPlayers: Math.max(0, Number(neededPlayers)),
         groundName: ground?.name || teamPost.groundName,
         area: ground?.area || teamPost.area,
-        lat: ground?.lat || teamPost.lat,
-        lng: ground?.lng || teamPost.lng,
         date: teamDate,
         time: formattedTime,
         captainPhone: finalPhone

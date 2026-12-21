@@ -44,9 +44,9 @@ const AppLayoutContent: React.FC<{ children: React.ReactNode }> = ({ children })
       router.replace(homeRoute);
     } else if (isAuthenticated && !isPublicRoute) {
       // Enforce strict role boundaries
-      if (currentUser.role === 'ADMIN' && !pathname.startsWith('/admin') && !pathname.startsWith('/profile')) {
+      if (currentUser.role === 'ADMIN' && !pathname.startsWith('/admin') && !pathname.startsWith('/profile') && !pathname.startsWith('/ground')) {
         router.replace('/admin');
-      } else if (currentUser.role === 'OWNER' && !pathname.startsWith('/owner') && !pathname.startsWith('/profile')) {
+      } else if (currentUser.role === 'OWNER' && !pathname.startsWith('/owner') && !pathname.startsWith('/profile') && !pathname.startsWith('/ground')) {
         router.replace('/owner');
       } else if (currentUser.role === 'PLAYER' && (pathname.startsWith('/admin') || pathname.startsWith('/owner'))) {
         router.replace('/');

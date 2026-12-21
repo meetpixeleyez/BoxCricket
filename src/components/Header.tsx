@@ -31,14 +31,25 @@ const HeaderContent: React.FC = () => {
     isAuthenticated,
     unreadCount,
     availableRoles,
-    switchRole
+    switchRole,
+    localities,
+    grounds,
+    requestProtectedNavigation
   } = useApp();
 
   const [switchingRole, setSwitchingRole] = useState(false);
 
   const [showLocationMenu, setShowLocationMenu] = useState(false);
-  const [selectedArea, setSelectedArea] = useState('Mota Varachha, Surat');
+  const [selectedArea, setSelectedArea] = useState(() =>
+    currentUser.homeArea ? `${currentUser.homeArea}, ${currentUser.city || 'Surat'}` : 'All Areas'
+  );
   const locationMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (currentUser.homeArea) {
+      setSelectedArea(`${currentUser.homeArea}, ${currentUser.city || 'Surat'}`);
+    }
+  }, [currentUser.homeArea, currentUser.city]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -167,8 +178,12 @@ const HeaderContent: React.FC = () => {
             {/* Location Dropdown Modal */}
             {showLocationMenu && (
               <div className="absolute left-4 sm:left-6 top-14 w-64 bg-white rounded-2xl shadow-xl border border-slate-100 py-2 z-50 animate-in fade-in slide-in-from-top-2">
-                <div className="px-3.5 py-1.5 text-[11px] font-bold uppercase text-slate-400">Select Surat Area</div>
-                {['Mota Varachha, Surat', 'Adajan West, Surat', 'Vesu VIP Road, Surat', 'Katargam, Surat', 'Pal, Surat'].map((area) => (
+                <div className="px-3.5 py-1.5 text-[11px] font-bold uppercase text-slate-400">Select Area</div>
+                {['All Areas', ...localities.map((a) => {
+                  const matchedGround = grounds.find((g) => g.area?.toLowerCase() === a.toLowerCase());
+                  const cityLabel = matchedGround?.city?.trim() || 'Surat';
+                  return `${a}, ${cityLabel}`;
+                })].map((area) => (
                   <button
                     key={area}
                     type="button"
@@ -192,6 +207,11 @@ const HeaderContent: React.FC = () => {
               <Link
                 key={item.label}
                 href={item.href}
+                onClick={(e) => {
+                  if (!requestProtectedNavigation(item.href)) {
+                    e.preventDefault();
+                  }
+                }}
                 className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
                   item.isActive
                     ? 'bg-white text-[#065f46] shadow-sm ring-1 ring-slate-200/80'
@@ -218,12 +238,16 @@ const HeaderContent: React.FC = () => {
               type="button"
               disabled={switchingRole}
               onClick={async () => {
-                setSwitchingRole(true);
                 const targetRole = isOwner ? 'PLAYER' : 'OWNER';
+                const targetPath = targetRole === 'OWNER' ? '/owner' : '/';
+                if (!requestProtectedNavigation(targetPath)) {
+                  return;
+                }
+                setSwitchingRole(true);
                 const ok = await switchRole(targetRole);
                 setSwitchingRole(false);
                 if (ok) {
-                  router.push(targetRole === 'OWNER' ? '/owner' : '/');
+                  router.push(targetPath);
                 }
               }}
               className={`px-2.5 sm:px-3 py-1.5 rounded-full text-[11px] font-extrabold transition-all border cursor-pointer whitespace-nowrap disabled:opacity-60 ${
@@ -240,6 +264,12 @@ const HeaderContent: React.FC = () => {
           {/* Notification Bell */}
           <Link
             href={isAdmin ? '/admin' : isOwner ? '/owner?tab=bookings' : '/my-bookings'}
+            onClick={(e) => {
+              const target = isAdmin ? '/admin' : isOwner ? '/owner?tab=bookings' : '/my-bookings';
+              if (!requestProtectedNavigation(target)) {
+                e.preventDefault();
+              }
+            }}
             className="relative p-2 rounded-full hover:bg-slate-100 text-slate-700 transition-colors"
             title="Notifications"
           >
@@ -253,6 +283,11 @@ const HeaderContent: React.FC = () => {
           {isAuthenticated ? (
             <Link
               href="/profile"
+              onClick={(e) => {
+                if (!requestProtectedNavigation('/profile')) {
+                  e.preventDefault();
+                }
+              }}
               className="relative rounded-full ring-2 ring-emerald-600/40 hover:ring-emerald-600 transition-all overflow-hidden flex-shrink-0 flex items-center"
               title="My Profile"
             >

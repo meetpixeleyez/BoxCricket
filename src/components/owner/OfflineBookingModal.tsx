@@ -4,20 +4,15 @@ import React, { useState, useEffect } from 'react';
 import { 
   X, 
   Calendar, 
-  Clock, 
   User, 
   Phone, 
-  DollarSign, 
-  FileText, 
   Lock, 
   CheckCircle2, 
   AlertCircle,
-  Sparkles,
-  Layers,
-  Banknote,
   Send
 } from 'lucide-react';
 import { Ground, Box } from '@/types';
+import { getSlotPriceForBox, getCurrentBoxPrice } from '@/lib/slotPricing';
 import { useApp } from '@/context/AppContext';
 import { formatTime12h, formatDateDisplay } from '@/lib/dateUtils';
 
@@ -50,15 +45,28 @@ export const OfflineBookingModal: React.FC<OfflineBookingModalProps> = ({
   const [activeBoxId, setActiveBoxId] = useState<string>(selectedBox?.id || ground.boxes[0]?.id || '');
   const activeBox = ground.boxes.find(b => b.id === activeBoxId) || ground.boxes[0] || selectedBox;
 
+  const computeAdvanceForPrice = (price: number) => {
+    const ps = ground.paymentSettings;
+    if (ps?.advanceEnabled === false) return 0;
+    if (ps?.advanceType === 'FIXED') return Math.min(price, ps.advanceValue || 0);
+    const pct = ps?.advanceValue ?? 0;
+    return Math.round((price * pct) / 100);
+  };
+
   // Sync mode and selections whenever modal opens or props change
   useEffect(() => {
     if (isOpen) {
       setMode(defaultMode);
+      const targetDate = selectedDate || date;
+      const targetStart = selectedStartTime || startTime;
+      const dayOfWeek = targetDate ? new Date(`${targetDate}T00:00:00`).getDay() : new Date().getDay();
       if (selectedBox?.id) {
         setActiveBoxId(selectedBox.id);
-        const price = selectedBox.basePrice || 900;
+        const price = targetStart
+          ? getSlotPriceForBox(selectedBox, dayOfWeek, targetStart).price
+          : getCurrentBoxPrice(selectedBox);
         setTotalAmount(price);
-        setAdvanceAmount(Math.round(price * 0.3));
+        setAdvanceAmount(computeAdvanceForPrice(price));
       }
       if (selectedDate) setDate(selectedDate);
       if (selectedStartTime) setStartTime(selectedStartTime);
@@ -76,8 +84,9 @@ export const OfflineBookingModal: React.FC<OfflineBookingModalProps> = ({
   // Customer Details (for BOOKING mode)
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
-  const [totalAmount, setTotalAmount] = useState<number>(activeBox?.basePrice || 900);
-  const [advanceAmount, setAdvanceAmount] = useState<number>(Math.round((activeBox?.basePrice || 900) * 0.3));
+  const initialPrice = getCurrentBoxPrice(activeBox);
+  const [totalAmount, setTotalAmount] = useState<number>(initialPrice);
+  const [advanceAmount, setAdvanceAmount] = useState<number>(computeAdvanceForPrice(initialPrice));
   const [paymentMode, setPaymentMode] = useState<'CASH' | 'UPI'>('CASH');
   const [notes, setNotes] = useState('');
 
@@ -300,15 +309,19 @@ export const OfflineBookingModal: React.FC<OfflineBookingModalProps> = ({
                     setActiveBoxId(e.target.value);
                     const b = ground.boxes.find(item => item.id === e.target.value);
                     if (b) {
-                      setTotalAmount(b.basePrice);
-                      setAdvanceAmount(Math.round(b.basePrice * 0.3));
+                      const dayOfWeek = date ? new Date(`${date}T00:00:00`).getDay() : new Date().getDay();
+                      const price = startTime
+                        ? getSlotPriceForBox(b, dayOfWeek, startTime).price
+                        : getCurrentBoxPrice(b);
+                      setTotalAmount(price);
+                      setAdvanceAmount(computeAdvanceForPrice(price));
                     }
                   }}
                   className="bg-white border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                 >
                   {ground.boxes.map((b) => (
                     <option key={b.id} value={b.id}>
-                      {b.name} (₹{b.basePrice}/hr)
+                      {b.name} (₹{getCurrentBoxPrice(b)}/hr)
                     </option>
                   ))}
                 </select>

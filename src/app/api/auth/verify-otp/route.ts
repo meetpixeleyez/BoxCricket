@@ -6,12 +6,13 @@ import { UserRole } from '@prisma/client';
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { phone, otp, name, role, city = 'Surat', mode } = body as {
+    const { phone, otp, name, role, city = 'Surat', homeArea, mode } = body as {
       phone?: string;
       otp?: string | number;
       name?: string;
       role?: UserRole;
       city?: string;
+      homeArea?: string;
       mode?: 'LOGIN' | 'SIGNUP';
     };
 
@@ -66,7 +67,7 @@ export async function POST(req: NextRequest) {
           city: city || 'Surat',
           playingRole: 'ALL_ROUNDER',
           skillLevel: 'INTERMEDIATE',
-          homeArea: 'Adajan',
+          homeArea: homeArea?.trim() || '',
         },
       });
 

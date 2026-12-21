@@ -21,7 +21,6 @@ export interface User {
 }
 
 export type TurfType = 'OPEN' | 'CLOSED' | 'THREE_SIXTY';
-export type GroundStatus = 'PENDING' | 'VERIFIED' | 'SUSPENDED';
 
 export interface RefundTier {
   hoursBefore: number;
@@ -79,13 +78,10 @@ export interface Ground {
   phone: string;
   addressLine: string;
   area: string; // e.g., "Mota Varachha", "Adajan", "Vesu", "Katargam", "Pal"
-  city: string; // "Surat"
-  state: string; // "Gujarat"
-  pincode: string;
-  lat: number;
-  lng: number;
+  city: string;
+  state: string;
+  mapUrl?: string;
   amenities: string[]; // ['Night Floodlights', 'Air Pavilion', 'Dugout', 'RO Drinking Water', 'Dedicated Parking', 'Changing Room', 'Live Streaming Screen']
-  status: GroundStatus;
   avgRating: number;
   totalReviews: number;
   images: string[];
@@ -170,8 +166,8 @@ export interface AvailabilityPost {
   date: string;
   timeWindow: string; // e.g. "8:00 PM - 11:00 PM"
   centerArea: string;
-  lat: number;
-  lng: number;
+  lat?: number;
+  lng?: number;
   radiusKm?: number;
   note?: string;
   status: 'ACTIVE' | 'EXPIRED' | 'MATCHED';
@@ -187,8 +183,8 @@ export interface TeamPost {
   captainPhone: string;
   groundName: string;
   area: string;
-  lat: number;
-  lng: number;
+  lat?: number;
+  lng?: number;
   neededPlayers: number;
   date: string;
   time: string;

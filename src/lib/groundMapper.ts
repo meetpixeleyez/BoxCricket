@@ -1,4 +1,18 @@
 export function mapDbGroundToClient(g: any) {
+  const hasLoadedReviews = Array.isArray(g.reviews);
+  const totalReviews = hasLoadedReviews ? g.reviews.length : (g.totalReviews || 0);
+  const avgRating =
+    hasLoadedReviews && totalReviews > 0
+      ? Number(
+          (
+            g.reviews.reduce((sum: number, r: { rating: number }) => sum + (Number(r.rating) || 0), 0) /
+            totalReviews
+          ).toFixed(1)
+        )
+      : totalReviews > 0
+      ? g.avgRating
+      : 0;
+
   return {
     id: g.id,
     ownerId: g.ownerId,
@@ -11,16 +25,15 @@ export function mapDbGroundToClient(g: any) {
     area: g.area,
     city: g.city,
     state: g.state,
-    pincode: g.pincode,
-    lat: g.lat,
-    lng: g.lng,
+    mapUrl: g.mapUrl || undefined,
     amenities: Array.isArray(g.amenities) ? g.amenities : [],
-    status: g.status,
-    avgRating: g.avgRating,
-    totalReviews: g.totalReviews,
+    avgRating,
+    totalReviews,
     images: Array.isArray(g.images) ? g.images : [],
     createdAt: g.createdAt?.toISOString?.() || new Date().toISOString(),
-    boxes: (g.boxes || []).map((b: any) => ({
+    boxes: (g.boxes || [])
+      .filter((b: any) => b.isActive !== false)
+      .map((b: any) => ({
       id: b.id,
       groundId: b.groundId,
       name: b.name,
@@ -41,27 +54,19 @@ export function mapDbGroundToClient(g: any) {
           qrImageUrl: g.owner.paymentSettings.qrImageUrl || '',
           advanceEnabled: g.owner.paymentSettings.advanceEnabled ?? true,
           advanceType: g.owner.paymentSettings.advanceType || 'PERCENT',
-          advanceValue: g.owner.paymentSettings.advanceValue ?? 30,
+          advanceValue: g.owner.paymentSettings.advanceValue ?? 0,
           refundTiers: Array.isArray(g.owner.paymentSettings.refundTiers)
             ? g.owner.paymentSettings.refundTiers
-            : [
-                { hoursBefore: 12, refundPercent: 30 },
-                { hoursBefore: 3, refundPercent: 20 },
-                { hoursBefore: 0, refundPercent: 0 },
-              ],
+            : [],
         }
       : {
           upiId: '',
           upiName: g.name,
           qrImageUrl: '',
-          advanceEnabled: true,
+          advanceEnabled: false,
           advanceType: 'PERCENT',
-          advanceValue: 30,
-          refundTiers: [
-            { hoursBefore: 12, refundPercent: 30 },
-            { hoursBefore: 3, refundPercent: 20 },
-            { hoursBefore: 0, refundPercent: 0 },
-          ],
+          advanceValue: 0,
+          refundTiers: [],
         },
   };
 }

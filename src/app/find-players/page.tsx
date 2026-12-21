@@ -10,32 +10,25 @@ import {
   CheckCircle2, 
   Phone, 
   Share2, 
-  Sparkles,
-  ArrowRight,
-  Shield,
-  Search,
-  RotateCcw,
-  Check,
-  X,
-  Navigation,
-  Inbox,
-  Trash2,
-  Calendar,
-  CalendarDays,
-  SlidersHorizontal,
-  ChevronDown,
-  ChevronUp,
-  Pencil,
-  AlertCircle
+  Shield, 
+  Search, 
+  RotateCcw, 
+  Check, 
+  X, 
+  Navigation, 
+  Inbox, 
+  Trash2, 
+  Calendar, 
+  ChevronDown, 
+  ChevronUp, 
+  Pencil, 
 } from 'lucide-react';
 import { AvailabilityPost, TeamPost } from '@/types';
 import { CreatePlayerPostModal } from '@/components/CreatePlayerPostModal';
 import { EditPlayerPostModal } from '@/components/EditPlayerPostModal';
 import { 
   getTodayDateString, 
-  parseTimeToMinutes, 
   isTimeWindowInPastForDate,
-  formatDateDisplay 
 } from '@/lib/dateUtils';
 
 type MainTab = 'NEED_TEAM' | 'NEED_PLAYERS' | 'MY_ACTIVITY';
@@ -45,7 +38,8 @@ export default function FindPlayersPage() {
     availabilityPosts, 
     teamPosts, 
     grounds, 
-    currentUser, 
+    currentUser,
+    localities, 
     updateAvailabilityPostStatus,
     deleteAvailabilityPost,
     updateTeamPostStatus,
@@ -79,8 +73,8 @@ export default function FindPlayersPage() {
       }
     });
     const list = Array.from(areaSet);
-    return list.length > 0 ? list.sort() : ['Mota Varachha', 'Adajan', 'Vesu', 'Katargam', 'Pal'];
-  }, [grounds]);
+    return list.length > 0 ? list.sort() : localities;
+  }, [grounds, localities]);
 
   // Mode: 'NEED_TEAM' | 'NEED_PLAYERS' | 'MY_ACTIVITY'
   const [activeTab, setActiveTab] = useState<MainTab>('NEED_TEAM');
@@ -250,7 +244,8 @@ export default function FindPlayersPage() {
   }, [teamPosts, currentUser.id, currentTimeTicker]);
 
   const handleSharePost = (title: string, details: string, mapUrl?: string) => {
-    const text = `🏏 ${title}\n${details}${mapUrl ? `\n📍 Map Location: ${mapUrl}` : ''}\nConnect on BoxKhel Surat: http://localhost:3000/find-players`;
+    const shareUrl = typeof window !== 'undefined' ? `${window.location.origin}/find-players` : '/find-players';
+    const text = `🏏 ${title}\n${details}${mapUrl ? `\n📍 Map Location: ${mapUrl}` : ''}\nConnect on BoxKhel: ${shareUrl}`;
     if (navigator.share) {
       navigator.share({ title, text }).catch(() => {});
     } else {
@@ -752,7 +747,7 @@ export default function FindPlayersPage() {
                       <div className="text-[10px] text-slate-400 font-semibold flex items-center justify-between">
                         <span>Turf Arena</span>
                         <a
-                          href={`https://www.google.com/maps/dir/?api=1&destination=${post.lat || 21.2450},${post.lng || 72.8890}`}
+                          href={`https://www.google.com/maps/dir/?api=1&destination=${post.lat && post.lng ? `${post.lat},${post.lng}` : encodeURIComponent([post.groundName, post.area, 'Surat'].filter(Boolean).join(', '))}`}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-[10px] text-emerald-700 hover:text-emerald-800 font-bold flex items-center gap-0.5"
@@ -789,7 +784,7 @@ export default function FindPlayersPage() {
                     </a>
 
                     <a
-                      href={`https://www.google.com/maps/dir/?api=1&destination=${post.lat || 21.2450},${post.lng || 72.8890}`}
+                      href={`https://www.google.com/maps/dir/?api=1&destination=${post.lat && post.lng ? `${post.lat},${post.lng}` : encodeURIComponent([post.groundName, post.area, 'Surat'].filter(Boolean).join(', '))}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="p-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition-colors flex items-center justify-center cursor-pointer"
@@ -803,7 +798,7 @@ export default function FindPlayersPage() {
                       onClick={() => handleSharePost(
                         `${post.teamName} looking for players`, 
                         `Playing at ${post.groundName} on ${post.time}. Need ${post.neededPlayers} players.`,
-                        `https://www.google.com/maps/dir/?api=1&destination=${post.lat || 21.2450},${post.lng || 72.8890}`
+                        `https://www.google.com/maps/dir/?api=1&destination=${post.lat && post.lng ? `${post.lat},${post.lng}` : encodeURIComponent([post.groundName, post.area, 'Surat'].filter(Boolean).join(', '))}`
                       )}
                       className="p-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition-colors cursor-pointer"
                       title="Share Team Requirement"

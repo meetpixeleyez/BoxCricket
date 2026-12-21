@@ -3,22 +3,15 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import { 
-  Users, 
   MapPin, 
   Clock, 
   Calendar, 
   ChevronRight, 
   Phone, 
   Share2, 
-  Sparkles, 
-  Zap, 
-  UserCheck, 
   Plus, 
   Pencil,
-  ArrowRight,
-  ShieldCheck,
   Flame,
-  Radio
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { AvailabilityPost, TeamPost, PlayingRole } from '@/types';

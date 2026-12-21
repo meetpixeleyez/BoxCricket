@@ -8,7 +8,6 @@ import {
   ArrowRight, 
   ShieldCheck, 
   Loader2, 
-  CheckCircle2, 
   AlertCircle, 
   User, 
   Building2, 
@@ -39,7 +38,7 @@ function SignUpContent() {
   const [role, setRole] = useState<UserRole>(initialRole);
   const [name, setName] = useState(paramName);
   const [phone, setPhone] = useState(cleanParamPhone);
-  const [address, setAddress] = useState('Mota Varachha');
+  const [address, setAddress] = useState('');
   const [city, setCity] = useState('Surat');
   const [agreeTerms, setAgreeTerms] = useState(true);
 
@@ -114,7 +113,7 @@ function SignUpContent() {
         return;
       }
 
-      setDevOtpHint(data.devOtp || '123456');
+      setDevOtpHint(data.devOtp || null);
       setStep('OTP');
       setTimer(45);
       setCanResend(false);
@@ -177,6 +176,7 @@ function SignUpContent() {
           name: name.trim(),
           role,
           city: city.trim() || 'Surat',
+          homeArea: address.trim(),
           mode: 'SIGNUP',
         }),
       });

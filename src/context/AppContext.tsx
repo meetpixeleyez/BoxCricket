@@ -60,19 +60,18 @@ import {
   PlatformFeeLedger,
   RefundTier
 } from '@/types';
-import {
-  MOCK_USERS,
-  MOCK_GROUNDS,
-  MOCK_BOOKINGS,
-  MOCK_AVAILABILITY_POSTS,
-  MOCK_TEAM_POSTS,
-  MOCK_TEAMS,
-  MOCK_CHALLENGES,
-  MOCK_REVIEWS,
-  MOCK_LEDGER,
-  normalizeAmenity
-} from '@/lib/mockData';
+import { normalizeAmenity, SURAT_AREAS } from '@/lib/constants';
 import { translations, Language } from '@/lib/translations';
+
+const EMPTY_GUEST_USER: User = {
+  id: '',
+  phone: '',
+  name: '',
+  role: 'PLAYER',
+  city: '',
+  homeArea: '',
+  createdAt: '',
+};
 
 interface OfflineBlock {
   id: string;
@@ -106,13 +105,18 @@ interface AppContextType {
 
   // Grounds
   grounds: Ground[];
-  addGround: (ground: Omit<Ground, 'id' | 'createdAt' | 'avgRating' | 'totalReviews'>) => Ground;
-  updateGround: (id: string, updates: Partial<Ground>) => void;
-  toggleGroundStatus: (id: string, status: 'VERIFIED' | 'SUSPENDED' | 'PENDING') => void;
+  addGround: (
+    ground: Omit<Ground, 'id' | 'createdAt' | 'avgRating' | 'totalReviews'>
+  ) => Promise<{ success: boolean; ground?: Ground; message?: string }>;
+  updateGround: (
+    id: string,
+    updates: Partial<Ground>
+  ) => Promise<{ success: boolean; ground?: Ground; message?: string }>;
   
   // Bookings
   bookings: Booking[];
   createBooking: (bookingData: {
+    id?: string;
     boxId: string;
     boxName: string;
     groundId: string;
@@ -204,6 +208,13 @@ interface AppContextType {
   notifications: NotificationItem[];
   markNotificationRead: (id: string) => void;
   unreadCount: number;
+
+  // Unsaved Owner Wizard Navigation Guard
+  hasUnsavedOwnerDraft: boolean;
+  setHasUnsavedOwnerDraft: (val: boolean) => void;
+  pendingNavHref: string | null;
+  requestProtectedNavigation: (href: string) => boolean;
+  clearPendingNavHref: () => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -229,7 +240,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         } catch (e) {}
       }
     }
-    return MOCK_USERS[0];
+    return EMPTY_GUEST_USER;
   });
 
   const [availableRoles, setAvailableRolesState] = useState<UserRole[]>(() => {
@@ -282,7 +293,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             isBlocked: false,
             playingRole: profile?.playingRole || 'ALL_ROUNDER',
             skillLevel: profile?.skillLevel || 'INTERMEDIATE',
-            homeArea: profile?.homeArea || 'Adajan',
+            homeArea: profile?.homeArea || '',
             createdAt: new Date().toISOString(),
           };
           setCurrentUser(userObj);
@@ -296,12 +307,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             localStorage.setItem('boxkhel_auth', 'true');
           }
         } else {
-          // If server says unauthenticated and no explicit client auth
+          // Server session is invalid/unauthenticated: clear any stale client auth
+          setIsAuthenticated(false);
+          setCurrentUser(EMPTY_GUEST_USER);
+          setAvailableRoles(['PLAYER']);
           if (typeof window !== 'undefined') {
-            const savedAuth = localStorage.getItem('boxkhel_auth');
-            if (savedAuth !== 'true') {
-              setIsAuthenticated(false);
-            }
+            localStorage.setItem('boxkhel_auth', 'false');
+            localStorage.removeItem('boxkhel_user');
+            localStorage.removeItem('boxkhel_roles');
           }
         }
       } catch (err) {
@@ -313,7 +326,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     checkSession();
     fetchGroundsOnce()
       .then((data) => {
-        if (data?.success && Array.isArray(data.grounds) && data.grounds.length > 0) {
+        if (data?.success && Array.isArray(data.grounds)) {
           setGrounds(data.grounds);
         }
       })
@@ -325,6 +338,36 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       })
       .catch(() => {});
+
+    // Hydrate all remaining domain data directly from PostgreSQL (zero localStorage mocks)
+    fetch('/api/blocks')
+      .then((r) => r.json())
+      .then((d) => { if (d?.success && Array.isArray(d.blocks)) setOfflineBlocks(d.blocks); })
+      .catch(() => {});
+    fetch('/api/availability-posts')
+      .then((r) => r.json())
+      .then((d) => { if (d?.success && Array.isArray(d.posts)) setAvailabilityPosts(d.posts); })
+      .catch(() => {});
+    fetch('/api/team-posts')
+      .then((r) => r.json())
+      .then((d) => { if (d?.success && Array.isArray(d.posts)) setTeamPosts(d.posts); })
+      .catch(() => {});
+    fetch('/api/join-requests')
+      .then((r) => r.json())
+      .then((d) => { if (d?.success && Array.isArray(d.requests)) setJoinRequests(d.requests); })
+      .catch(() => {});
+    fetch('/api/teams')
+      .then((r) => r.json())
+      .then((d) => { if (d?.success && Array.isArray(d.teams)) setTeams(d.teams); })
+      .catch(() => {});
+    fetch('/api/challenges')
+      .then((r) => r.json())
+      .then((d) => { if (d?.success && Array.isArray(d.challenges)) setChallenges(d.challenges); })
+      .catch(() => {});
+    fetch('/api/reviews')
+      .then((r) => r.json())
+      .then((d) => { if (d?.success && Array.isArray(d.reviews)) setReviews(d.reviews); })
+      .catch(() => {});
   }, []);
 
   const logout = async () => {
@@ -332,6 +375,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       await fetch('/api/auth/logout', { method: 'POST' });
     } catch (e) {}
     setIsAuthenticated(false);
+    setCurrentUser(EMPTY_GUEST_USER);
     setAvailableRoles(['PLAYER']);
     if (typeof window !== 'undefined') {
       localStorage.setItem('boxkhel_auth', 'false');
@@ -340,251 +384,89 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
-  // Global Localities Catalog for Surat
-  const DEFAULT_SURAT_LOCALITIES = [
-    'Mota Varachha',
-    'Adajan',
-    'Vesu',
-    'Katargam',
-    'Pal',
-    'Palanpur',
-    'Althan',
-    'Jahangirpura',
-    'Dumas Road',
-    'Rander',
-    'Varachha',
-    'Udhna',
-    'Ghod Dod Road',
-    'Piplod',
-    'Bhatar',
-    'Sarthana',
-    'Amroli',
-    'Kamrej'
-  ];
+  // Dynamic Localities Catalog (Surat base areas + live ground areas)
+  const [extraLocalities, setExtraLocalities] = useState<string[]>([]);
+  const [grounds, setGrounds] = useState<Ground[]>([]);
 
-  const [localities, setLocalities] = useState<string[]>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('boxkhel_localities');
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-        } catch (e) {}
+  const localities = React.useMemo(() => {
+    const base = SURAT_AREAS.filter((a) => a !== 'All Areas');
+    const fromGrounds = grounds.map((g) => g.area).filter(Boolean);
+    const seen = new Set<string>();
+    const combined: string[] = [];
+    for (const loc of [...base, ...fromGrounds, ...extraLocalities]) {
+      const key = loc.trim().toLowerCase();
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        combined.push(loc.trim());
       }
     }
-    return DEFAULT_SURAT_LOCALITIES;
-  });
+    return combined;
+  }, [grounds, extraLocalities]);
 
   const addLocality = (rawName: string): { name: string; alreadyExisted: boolean } => {
     const trimmed = rawName.trim();
     if (!trimmed) return { name: '', alreadyExisted: false };
 
-    // Standardize title-casing e.g. "mota varachha" -> "Mota Varachha"
     const formatted = trimmed
       .split(/\s+/)
       .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
       .join(' ');
 
-    // Strict Case-insensitive duplicate check!
     const existing = localities.find(loc => loc.toLowerCase() === formatted.toLowerCase());
     if (existing) {
       return { name: existing, alreadyExisted: true };
     }
 
-    const updated = [...localities, formatted];
-    setLocalities(updated);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('boxkhel_localities', JSON.stringify(updated));
-    }
+    setExtraLocalities((prev) => [...prev, formatted]);
     return { name: formatted, alreadyExisted: false };
   };
 
-  const [grounds, setGrounds] = useState<Ground[]>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('boxkhel_grounds');
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            return parsed.map((g: Ground) => ({
-              ...g,
-              amenities: Array.from(new Set((g.amenities || []).map(normalizeAmenity).filter(Boolean)))
-            }));
-          }
-        } catch (e) {}
-      }
-    }
-    return MOCK_GROUNDS;
-  });
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [offlineBlocks, setOfflineBlocks] = useState<OfflineBlock[]>([]);
+  const [availabilityPosts, setAvailabilityPosts] = useState<AvailabilityPost[]>([]);
+  const [teamPosts, setTeamPosts] = useState<TeamPost[]>([]);
+  const [joinRequests, setJoinRequests] = useState<JoinRequest[]>([]);
+  const [teams, setTeams] = useState<Team[]>([]);
+  const [challenges, setChallenges] = useState<Challenge[]>([]);
+  const [reviews, setReviews] = useState<Review[]>([]);
+  const [ledger, setLedger] = useState<PlatformFeeLedger[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [hasUnsavedOwnerDraft, setHasUnsavedOwnerDraft] = useState<boolean>(false);
+  const [pendingNavHref, setPendingNavHref] = useState<string | null>(null);
 
-  const [bookings, setBookings] = useState<Booking[]>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('boxkhel_bookings');
-      if (saved) try { return JSON.parse(saved); } catch (e) {}
+  const requestProtectedNavigation = (href: string): boolean => {
+    if (hasUnsavedOwnerDraft) {
+      setPendingNavHref(href);
+      return false;
     }
-    return MOCK_BOOKINGS;
-  });
+    return true;
+  };
 
-  const [offlineBlocks, setOfflineBlocks] = useState<OfflineBlock[]>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('boxkhel_offline_blocks');
-      if (saved) try { return JSON.parse(saved); } catch (e) {}
-    }
-    return [
-      {
-        id: 'block_sample_1',
-        boxId: 'box_1_a',
-        groundId: 'ground_1',
-        date: '2026-10-01',
-        startTime: '18:00',
-        endTime: '19:00',
-        reason: 'Local Tournament Phone Booking'
-      }
-    ];
-  });
+  const clearPendingNavHref = () => setPendingNavHref(null);
 
-  const [availabilityPosts, setAvailabilityPosts] = useState<AvailabilityPost[]>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('boxkhel_avail_posts');
-      if (saved) try { return JSON.parse(saved); } catch (e) {}
-    }
-    return MOCK_AVAILABILITY_POSTS;
-  });
-
-  const [teamPosts, setTeamPosts] = useState<TeamPost[]>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('boxkhel_team_posts');
-      if (saved) try { return JSON.parse(saved); } catch (e) {}
-    }
-    return MOCK_TEAM_POSTS;
-  });
-
-  const [joinRequests, setJoinRequests] = useState<JoinRequest[]>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('boxkhel_join_requests');
-      if (saved) {
-        try {
-          const parsed: JoinRequest[] = JSON.parse(saved);
-          const seen = new Set<string>();
-          const deduped: JoinRequest[] = [];
-          for (const r of parsed) {
-            const key = `${r.senderId}_${r.targetPostId}_${r.status}`;
-            if (!seen.has(key)) {
-              seen.add(key);
-              deduped.push(r);
-            }
-          }
-          return deduped;
-        } catch (e) {}
-      }
-    }
-    return [
-      {
-        id: 'req_1',
-        targetPostId: 'teampost_1',
-        postType: 'TEAM_POST',
-        senderId: 'user_player_2',
-        senderName: 'Chirag Shah',
-        senderPhone: '9824011223',
-        senderRole: 'BATSMAN',
-        senderSkill: 'INTERMEDIATE',
-        receiverId: 'user_player_1',
-        message: 'Hi Hardik bhai, I am nearby LP Savani, can join your match at 9 PM!',
-        status: 'PENDING',
-        createdAt: '2026-09-30T13:00:00Z'
-      }
-    ];
-  });
-
-  const [teams, setTeams] = useState<Team[]>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('boxkhel_teams');
-      if (saved) try { return JSON.parse(saved); } catch (e) {}
-    }
-    return MOCK_TEAMS;
-  });
-
-  const [challenges, setChallenges] = useState<Challenge[]>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('boxkhel_challenges');
-      if (saved) try { return JSON.parse(saved); } catch (e) {}
-    }
-    return MOCK_CHALLENGES;
-  });
-
-  const [reviews, setReviews] = useState<Review[]>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('boxkhel_reviews');
-      if (saved) try { return JSON.parse(saved); } catch (e) {}
-    }
-    return MOCK_REVIEWS;
-  });
-
-  const [ledger, setLedger] = useState<PlatformFeeLedger[]>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('boxkhel_ledger');
-      if (saved) try { return JSON.parse(saved); } catch (e) {}
-    }
-    return MOCK_LEDGER;
-  });
-
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('boxkhel_audit');
-      if (saved) try { return JSON.parse(saved); } catch (e) {}
-    }
-    return [
-      {
-        id: 'audit_1',
-        adminId: 'user_admin_1',
-        adminName: 'BoxKhel Admin',
-        action: 'GROUND_VERIFIED',
-        entityType: 'GROUND',
-        entityId: 'ground_1',
-        details: 'Admin verified Kings Box Cricket Arena and activated online booking.',
-        timestamp: '2026-08-01T09:00:00Z'
-      }
-    ];
-  });
-
-  const [notifications, setNotifications] = useState<NotificationItem[]>([
-    {
-      id: 'notif_1',
-      userId: 'user_player_1',
-      title: 'Upcoming Match Tonight!',
-      message: 'Your slot at Kings Box Cricket Arena (Box A) starts at 9:00 PM.',
-      type: 'BOOKING',
-      read: false,
-      createdAt: '2026-09-30T14:00:00Z'
-    },
-    {
-      id: 'notif_2',
-      userId: 'user_owner_1',
-      title: 'New Booking & Advance UTR',
-      message: 'Hardik Patel booked Box A for tonight. Advance ₹270 received via UPI.',
-      type: 'PAYMENT',
-      read: false,
-      createdAt: '2026-09-30T10:05:00Z'
-    }
-  ]);
-
-  // Sync state to LocalStorage
+  // Derive platform fee ledger dynamically from completed bookings
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('boxkhel_grounds', JSON.stringify(grounds));
-      localStorage.setItem('boxkhel_bookings', JSON.stringify(bookings));
-      localStorage.setItem('boxkhel_offline_blocks', JSON.stringify(offlineBlocks));
-      localStorage.setItem('boxkhel_avail_posts', JSON.stringify(availabilityPosts));
-      localStorage.setItem('boxkhel_team_posts', JSON.stringify(teamPosts));
-      localStorage.setItem('boxkhel_join_requests', JSON.stringify(joinRequests));
-      localStorage.setItem('boxkhel_teams', JSON.stringify(teams));
-      localStorage.setItem('boxkhel_challenges', JSON.stringify(challenges));
-      localStorage.setItem('boxkhel_reviews', JSON.stringify(reviews));
-      localStorage.setItem('boxkhel_ledger', JSON.stringify(ledger));
-      localStorage.setItem('boxkhel_audit', JSON.stringify(auditLogs));
-      localStorage.setItem('boxkhel_localities', JSON.stringify(localities));
-    }
-  }, [grounds, bookings, offlineBlocks, availabilityPosts, teamPosts, joinRequests, teams, challenges, reviews, ledger, auditLogs, localities]);
+    const computedLedger: PlatformFeeLedger[] = bookings
+      .filter((b) => b.status === 'COMPLETED')
+      .map((b) => {
+        const ground = grounds.find((g) => g.id === b.groundId);
+        return {
+          id: `led_${b.id}`,
+          ownerId: ground?.ownerId || '',
+          ownerName: ground?.ownerName || '',
+          bookingId: b.id,
+          groundName: b.groundName,
+          bookingAmount: b.totalAmount,
+          feePercent: 5,
+          feeAmount: Math.round((b.totalAmount * 5) / 100),
+          status: 'ACCRUED',
+          periodMonth: b.date.slice(0, 7),
+          createdAt: b.createdAt,
+        };
+      });
+    setLedger(computedLedger);
+  }, [bookings, grounds]);
 
   // Auto-complete bookings and sync past slots automatically when end time passes
   useEffect(() => {
@@ -645,7 +527,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         isBlocked: false,
         playingRole: profile?.playingRole || 'ALL_ROUNDER',
         skillLevel: profile?.skillLevel || 'INTERMEDIATE',
-        homeArea: profile?.homeArea || 'Adajan',
+        homeArea: profile?.homeArea || '',
         createdAt: new Date().toISOString(),
       };
       updateCurrentUser(userObj);
@@ -662,8 +544,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const addAuditLog = (action: string, entityType: AuditLog['entityType'], entityId: string, details: string) => {
     const newLog: AuditLog = {
       id: `audit_${Date.now()}`,
-      adminId: currentUser.role === 'ADMIN' ? currentUser.id : 'user_admin_1',
-      adminName: currentUser.role === 'ADMIN' ? currentUser.name : 'System Admin',
+      adminId: currentUser.id || '',
+      adminName: currentUser.name || 'System',
       action,
       entityType,
       entityId,
@@ -674,35 +556,52 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   // Ground Operations
-  const addGround = (groundData: Omit<Ground, 'id' | 'createdAt' | 'avgRating' | 'totalReviews'>): Ground => {
-    const tempId = `ground_${Date.now()}`;
-    const newGround: Ground = {
-      ...groundData,
-      id: tempId,
-      avgRating: 5.0,
-      totalReviews: 0,
-      createdAt: new Date().toISOString()
-    };
-    setGrounds(prev => [newGround, ...prev]);
-    addAuditLog('GROUND_CREATED', 'GROUND', newGround.id, `Ground "${newGround.name}" registered in ${newGround.area}`);
+  const addGround = async (
+    groundData: Omit<Ground, 'id' | 'createdAt' | 'avgRating' | 'totalReviews'>
+  ): Promise<{ success: boolean; ground?: Ground; message?: string }> => {
+    try {
+      const res = await fetch('/api/grounds', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(groundData),
+      });
+      const data = await res.json().catch(() => null);
 
-    fetch('/api/grounds', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(groundData),
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data?.success && data.ground) {
-          setGrounds((prev) => prev.map((g) => (g.id === tempId ? data.ground : g)));
-        }
-      })
-      .catch((err) => console.error('Failed to persist new ground:', err));
+      if (!res.ok || !data?.success || !data.ground) {
+        return {
+          success: false,
+          message: data?.message || 'Failed to register ground. Please try again.',
+        };
+      }
 
-    return newGround;
+      setGrounds((prev) => {
+        const syncedPayment = data.ground.paymentSettings;
+        const ownerId = data.ground.ownerId;
+        const updatedPrev = syncedPayment
+          ? prev.map((g) => (g.ownerId === ownerId ? { ...g, paymentSettings: syncedPayment } : g))
+          : prev;
+        return [data.ground, ...updatedPrev];
+      });
+      addAuditLog(
+        'GROUND_CREATED',
+        'GROUND',
+        data.ground.id,
+        `Ground "${data.ground.name}" registered in ${data.ground.area}`
+      );
+      return { success: true, ground: data.ground };
+    } catch (err) {
+      console.error('Failed to persist new ground:', err);
+      return {
+        success: false,
+        message: 'Network error while saving ground. Please check your connection and try again.',
+      };
+    }
   };
 
-  const updateGround = (id: string, updates: Partial<Ground>) => {
+  const updateGround = async (
+    id: string,
+    updates: Partial<Ground>
+  ): Promise<{ success: boolean; ground?: Ground; message?: string }> => {
     const sanitizedUpdates = { ...updates };
     if (sanitizedUpdates.amenities) {
       sanitizedUpdates.amenities = Array.from(
@@ -710,36 +609,46 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       );
     }
 
-    setGrounds(prev => prev.map(g => g.id === id ? { ...g, ...sanitizedUpdates } : g));
-    addAuditLog('GROUND_UPDATED', 'GROUND', id, `Ground settings updated`);
+    try {
+      const res = await fetch(`/api/grounds/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sanitizedUpdates),
+      });
+      const data = await res.json().catch(() => null);
 
-    fetch(`/api/grounds/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(sanitizedUpdates),
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data?.success && data.ground) {
-          setGrounds((prev) => prev.map((g) => (g.id === id ? data.ground : g)));
-        }
-      })
-      .catch((err) => console.error('Failed to persist ground update:', err));
-  };
+      if (!res.ok || !data?.success || !data.ground) {
+        return {
+          success: false,
+          message: data?.message || 'Failed to update ground. Please try again.',
+        };
+      }
 
-  const toggleGroundStatus = (id: string, status: 'VERIFIED' | 'SUSPENDED' | 'PENDING') => {
-    setGrounds(prev => prev.map(g => g.id === id ? { ...g, status } : g));
-    addAuditLog(`GROUND_${status}`, 'GROUND', id, `Ground status changed to ${status}`);
-
-    fetch(`/api/grounds/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status }),
-    }).catch((err) => console.error('Failed to update ground status:', err));
+      setGrounds((prev) => {
+        const syncedPayment = data.ground.paymentSettings;
+        const ownerId = data.ground.ownerId;
+        return prev.map((g) => {
+          if (g.id === id) return data.ground;
+          if (syncedPayment && g.ownerId === ownerId) {
+            return { ...g, paymentSettings: syncedPayment };
+          }
+          return g;
+        });
+      });
+      addAuditLog('GROUND_UPDATED', 'GROUND', id, `Ground settings updated`);
+      return { success: true, ground: data.ground };
+    } catch (err) {
+      console.error('Failed to persist ground update:', err);
+      return {
+        success: false,
+        message: 'Network error while updating ground. Please check your connection and try again.',
+      };
+    }
   };
 
   // Booking Operations
   const createBooking = (bookingData: {
+    id?: string;
     boxId: string;
     boxName: string;
     groundId: string;
@@ -757,21 +666,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     utr?: string;
     refundPolicySnapshot: RefundTier[];
   }): Booking => {
-    const id = `BK-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const id = bookingData.id || `BK-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
     const newBooking: Booking = {
-      id,
       ...bookingData,
+      id,
       playerId: currentUser.id,
       playerName: currentUser.name,
       playerPhone: currentUser.phone,
-      status: 'CONFIRMED', // Auto-confirm per Section 4.4 & 12
-      advanceVerified: bookingData.advanceAmount > 0 ? true : false,
+      status: 'CONFIRMED',
+      advanceVerified: bookingData.advanceAmount > 0,
       createdAt: new Date().toISOString()
     };
 
-    setBookings(prev => [newBooking, ...prev]);
+    setBookings(prev => [newBooking, ...prev.filter((b) => b.id !== id)]);
 
-    // Send notifications to Player and Owner
     const ground = grounds.find(g => g.id === bookingData.groundId);
     if (ground) {
       const ownerNotif: NotificationItem = {
@@ -793,7 +701,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const booking = bookings.find(b => b.id === bookingId);
     if (!booking) return { refundAmount: 0, refundPercent: 0 };
 
-    // Calculate hours before start
     const matchDateTime = new Date(`${booking.date}T${booking.startTime}:00`);
     const now = new Date();
     const diffHours = (matchDateTime.getTime() - now.getTime()) / (1000 * 60 * 60);
@@ -808,7 +715,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     }
 
-    // Refund is on the advance amount paid
     const refundAmount = Math.round((booking.advanceAmount * refundPercent) / 100);
 
     setBookings(prev => prev.map(b => {
@@ -824,6 +730,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return b;
     }));
 
+    fetch(`/api/bookings/${encodeURIComponent(bookingId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'CANCEL', reason }),
+    }).catch((err) => console.error('Failed to persist cancellation:', err));
+
     addAuditLog('BOOKING_CANCELLED', 'BOOKING', bookingId, `Cancelled. Refund calculated: ₹${refundAmount} (${refundPercent}%)`);
     return { refundAmount, refundPercent };
   };
@@ -834,41 +746,30 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (received) {
           return { ...b, advanceVerified: true, paymentStatus: 'ADVANCE_PAID' };
         } else {
-          // If marked not received, booking cancels and dispute is raised
           return { ...b, status: 'CANCELLED', cancellationReason: 'Owner flagged advance payment as NOT received in bank' };
         }
       }
       return b;
     }));
+
+    fetch(`/api/bookings/${encodeURIComponent(bookingId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'VERIFY_ADVANCE', received }),
+    }).catch((err) => console.error('Failed to persist advance verification:', err));
   };
 
   const markBookingCompleted = (bookingId: string) => {
     const booking = bookings.find(b => b.id === bookingId);
     if (!booking) return;
 
-    setBookings(prev => prev.map(b => b.id === bookingId ? { ...b, status: 'COMPLETED', paymentStatus: 'FULLY_PAID' } : b));
+    setBookings(prev => prev.map(b => b.id === bookingId ? { ...b, status: 'COMPLETED', paymentStatus: 'FULLY_PAID', balanceAmount: 0 } : b));
 
-    // Accrue 5% platform fee for owner
-    const ground = grounds.find(g => g.id === booking.groundId);
-    const owner = MOCK_USERS.find(u => u.id === ground?.ownerId);
-    const isFeeFree = owner?.feeFreeUntil && new Date(owner.feeFreeUntil) > new Date();
-
-    const feeAmount = Math.round((booking.totalAmount * 5) / 100);
-    const newLedgerItem: PlatformFeeLedger = {
-      id: `led_${Date.now()}`,
-      ownerId: ground?.ownerId || 'user_owner_1',
-      ownerName: ground?.ownerName || 'Turf Owner',
-      bookingId: booking.id,
-      groundName: booking.groundName,
-      bookingAmount: booking.totalAmount,
-      feePercent: 5,
-      feeAmount,
-      status: isFeeFree ? 'WAIVED' : 'ACCRUED',
-      periodMonth: booking.date.slice(0, 7),
-      createdAt: new Date().toISOString()
-    };
-
-    setLedger(prev => [newLedgerItem, ...prev]);
+    fetch(`/api/bookings/${encodeURIComponent(bookingId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'MARK_COMPLETED' }),
+    }).catch((err) => console.error('Failed to persist completion:', err));
   };
 
   // Offline Bookings & Balance Collection
@@ -891,9 +792,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     paymentMode?: 'CASH' | 'UPI';
     notes?: string;
   }): Booking => {
-    const id = `BK-OFF-${Date.now().toString().slice(-6)}`;
+    const tempId = `BK-OFF-${Date.now().toString().slice(-6)}`;
+    const tempBlockId = `block_${tempId}`;
     const newBooking: Booking = {
-      id,
+      id: tempId,
       boxId: bookingData.boxId,
       boxName: bookingData.boxName,
       groundId: bookingData.groundId,
@@ -901,7 +803,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       groundArea: bookingData.groundArea,
       groundPhone: bookingData.groundPhone,
       groundAddress: bookingData.groundAddress,
-      playerId: `offline_customer_${Date.now()}`,
+      playerId: currentUser.id,
       playerName: bookingData.playerName,
       playerPhone: bookingData.playerPhone,
       date: bookingData.date,
@@ -923,9 +825,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     setBookings(prev => [newBooking, ...prev]);
 
-    // Also register in offlineBlocks to ensure instant sync across all slot pickers
     const blockRecord: OfflineBlock = {
-      id: `block_${newBooking.id}`,
+      id: tempBlockId,
       boxId: bookingData.boxId,
       groundId: bookingData.groundId,
       date: bookingData.date,
@@ -935,7 +836,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
     setOfflineBlocks(prev => [...prev, blockRecord]);
 
-    addAuditLog('OFFLINE_BOOKING_CREATED', 'BOOKING', id, `Offline slot booked by owner for ${bookingData.playerName}`);
+    fetch('/api/bookings/offline', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(bookingData),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.success) {
+          if (d.booking?.id) {
+            setBookings((prev) => prev.map((b) => (b.id === tempId ? { ...b, id: d.booking.id } : b)));
+          }
+          if (d.block?.id) {
+            setOfflineBlocks((prev) => prev.map((bl) => (bl.id === tempBlockId ? d.block : bl)));
+          }
+        }
+      })
+      .catch((err) => console.error('Failed to persist offline booking:', err));
+
+    addAuditLog('OFFLINE_BOOKING_CREATED', 'BOOKING', tempId, `Offline slot booked by owner for ${bookingData.playerName}`);
     return newBooking;
   };
 
@@ -950,20 +869,42 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
       return b;
     }));
+
+    fetch(`/api/bookings/${encodeURIComponent(bookingId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'MARK_BALANCE_PAID' }),
+    }).catch((err) => console.error('Failed to persist balance paid:', err));
+
     addAuditLog('BOOKING_BALANCE_COLLECTED', 'BOOKING', bookingId, `Remaining balance collected and marked fully paid.`);
   };
 
   // Offline Blocks & Slot Locks
   const addOfflineBlock = (block: Omit<OfflineBlock, 'id'>) => {
+    const tempId = `block_${Date.now()}`;
     const newBlock: OfflineBlock = {
       ...block,
-      id: `block_${Date.now()}`
+      id: tempId
     };
     setOfflineBlocks(prev => [...prev, newBlock]);
+
+    fetch('/api/blocks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(block),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.success && d.block) {
+          setOfflineBlocks((prev) => prev.map((b) => (b.id === tempId ? d.block : b)));
+        }
+      })
+      .catch((err) => console.error('Failed to persist block:', err));
   };
 
   const removeOfflineBlock = (id: string) => {
     setOfflineBlocks(prev => prev.filter(b => b.id !== id));
+    fetch(`/api/blocks/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
   };
 
   const lockSlotForMaintenance = (lockData: {
@@ -974,8 +915,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     endTime: string;
     reason: string;
   }) => {
+    const tempId = `lock_${Date.now()}`;
     const newBlock: OfflineBlock = {
-      id: `lock_${Date.now()}`,
+      id: tempId,
       boxId: lockData.boxId,
       groundId: lockData.groundId,
       date: lockData.date,
@@ -984,26 +926,53 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       reason: lockData.reason || 'Maintenance'
     };
     setOfflineBlocks(prev => [...prev, newBlock]);
+
+    fetch('/api/blocks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(lockData),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.success && d.block) {
+          setOfflineBlocks((prev) => prev.map((b) => (b.id === tempId ? d.block : b)));
+        }
+      })
+      .catch((err) => console.error('Failed to persist slot lock:', err));
+
     addAuditLog('SLOT_LOCKED', 'GROUND', lockData.groundId, `Slot ${lockData.date} ${lockData.startTime}-${lockData.endTime} locked: ${lockData.reason}`);
   };
 
   const unlockSlot = (identifier: string) => {
-    // Check if identifier is an offline block id
+    const matchingBlocks = offlineBlocks.filter(b => b.id === identifier || b.id.includes(identifier));
     setOfflineBlocks(prev => prev.filter(b => b.id !== identifier && !b.id.includes(identifier)));
-    // Also if it's an offline booking, allow cancelling it
-    setBookings(prev => prev.map(b => {
-      if (b.id === identifier || b.id === identifier.replace('block_', '')) {
-        return { ...b, status: 'CANCELLED', cancellationReason: 'Slot released/unlocked by Owner' };
-      }
-      return b;
-    }));
+    matchingBlocks.forEach((b) => {
+      fetch(`/api/blocks/${encodeURIComponent(b.id)}`, { method: 'DELETE' }).catch(() => {});
+    });
+
+    const targetBookingId = identifier.replace('block_', '');
+    const matchingBooking = bookings.find(b => b.id === identifier || b.id === targetBookingId);
+    if (matchingBooking) {
+      setBookings(prev => prev.map(b => {
+        if (b.id === matchingBooking.id) {
+          return { ...b, status: 'CANCELLED', cancellationReason: 'Slot released/unlocked by Owner' };
+        }
+        return b;
+      }));
+      fetch(`/api/bookings/${encodeURIComponent(matchingBooking.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'CANCEL', reason: 'Slot released/unlocked by Owner' }),
+      }).catch(() => {});
+    }
   };
 
   // Find Players
   const createAvailabilityPost = (post: Omit<AvailabilityPost, 'id' | 'playerId' | 'playerName' | 'createdAt' | 'status'> & { playerPhone?: string }): AvailabilityPost => {
+    const tempId = `avail_${Date.now()}`;
     const newPost: AvailabilityPost = {
       ...post,
-      id: `avail_${Date.now()}`,
+      id: tempId,
       playerId: currentUser.id,
       playerName: currentUser.name,
       playerPhone: post.playerPhone?.trim() || currentUser.phone,
@@ -1012,13 +981,28 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       createdAt: new Date().toISOString()
     };
     setAvailabilityPosts(prev => [newPost, ...prev]);
+
+    fetch('/api/availability-posts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(post),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.success && d.post) {
+          setAvailabilityPosts((prev) => prev.map((p) => (p.id === tempId ? d.post : p)));
+        }
+      })
+      .catch((err) => console.error('Failed to persist availability post:', err));
+
     return newPost;
   };
 
   const createTeamPost = (post: Omit<TeamPost, 'id' | 'captainId' | 'captainName' | 'createdAt' | 'status'> & { captainPhone?: string }): TeamPost => {
+    const tempId = `teampost_${Date.now()}`;
     const newPost: TeamPost = {
       ...post,
-      id: `teampost_${Date.now()}`,
+      id: tempId,
       captainId: currentUser.id,
       captainName: currentUser.name,
       captainPhone: post.captainPhone?.trim() || currentUser.phone,
@@ -1026,19 +1010,33 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       createdAt: new Date().toISOString()
     };
     setTeamPosts(prev => [newPost, ...prev]);
+
+    fetch('/api/team-posts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(post),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.success && d.post) {
+          setTeamPosts((prev) => prev.map((p) => (p.id === tempId ? d.post : p)));
+        }
+      })
+      .catch((err) => console.error('Failed to persist team post:', err));
+
     return newPost;
   };
 
   const sendJoinRequest = (req: Omit<JoinRequest, 'id' | 'senderId' | 'senderName' | 'senderPhone' | 'senderRole' | 'senderSkill' | 'createdAt' | 'status'>): JoinRequest => {
-    // Check if an active/pending request already exists to prevent duplicates
     const existingReq = joinRequests.find(r => r.senderId === currentUser.id && r.targetPostId === req.targetPostId && r.status !== 'REJECTED');
     if (existingReq) {
       return existingReq;
     }
 
+    const tempId = `req_${Date.now()}`;
     const newReq: JoinRequest = {
       ...req,
-      id: `req_${Date.now()}`,
+      id: tempId,
       senderId: currentUser.id,
       senderName: currentUser.name,
       senderPhone: currentUser.phone,
@@ -1049,7 +1047,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
     setJoinRequests(prev => [newReq, ...prev]);
 
-    // Send notification
+    fetch('/api/join-requests', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.success && d.request) {
+          setJoinRequests((prev) => prev.map((r) => (r.id === tempId ? d.request : r)));
+        }
+      })
+      .catch((err) => console.error('Failed to persist join request:', err));
+
     const notif: NotificationItem = {
       id: `notif_${Date.now()}`,
       userId: req.receiverId,
@@ -1066,6 +1076,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const updateAvailabilityPost = (id: string, updates: Partial<AvailabilityPost>) => {
     setAvailabilityPosts(prev => prev.map(p => p.id === id ? { ...p, ...updates } : p));
+    fetch(`/api/availability-posts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updates),
+    }).catch((err) => console.error('Failed to update availability post:', err));
   };
 
   const updateAvailabilityPostStatus = (id: string, status: 'ACTIVE' | 'EXPIRED' | 'MATCHED') => {
@@ -1073,11 +1088,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (status === 'EXPIRED') {
       setJoinRequests(prev => prev.filter(r => r.targetPostId !== id));
     }
+    fetch(`/api/availability-posts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    }).catch((err) => console.error('Failed to update availability post status:', err));
   };
 
   const deleteAvailabilityPost = (id: string) => {
     setAvailabilityPosts(prev => prev.filter(p => p.id !== id));
     setJoinRequests(prev => prev.filter(r => r.targetPostId !== id));
+    fetch(`/api/availability-posts/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
   };
 
   const updateTeamPost = (id: string, updates: Partial<TeamPost>) => {
@@ -1093,6 +1114,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
       return p;
     }));
+    fetch(`/api/team-posts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updates),
+    }).catch((err) => console.error('Failed to update team post:', err));
   };
 
   const updateTeamPostStatus = (id: string, status: 'OPEN' | 'FILLED' | 'CLOSED') => {
@@ -1100,17 +1126,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (status === 'CLOSED') {
       setJoinRequests(prev => prev.filter(r => r.targetPostId !== id));
     }
+    fetch(`/api/team-posts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    }).catch((err) => console.error('Failed to update team post status:', err));
   };
 
   const deleteTeamPost = (id: string) => {
     setTeamPosts(prev => prev.filter(p => p.id !== id));
     setJoinRequests(prev => prev.filter(r => r.targetPostId !== id));
+    fetch(`/api/team-posts/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
   };
 
   const respondJoinRequest = (requestId: string, status: 'ACCEPTED' | 'REJECTED', rejectMessage?: string) => {
     setJoinRequests(prev => prev.map(r => {
       if (r.id === requestId) {
-        // If accepted on a team post, decrement neededPlayers
         if (status === 'ACCEPTED' && r.postType === 'TEAM_POST') {
           setTeamPosts(tPosts => tPosts.map(tp => {
             if (tp.id === r.targetPostId) {
@@ -1131,26 +1162,34 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             return ap;
           }));
         }
-
         return { ...r, status, rejectMessage };
       }
       return r;
     }));
+
+    fetch(`/api/join-requests/${encodeURIComponent(requestId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status, rejectMessage }),
+    }).catch((err) => console.error('Failed to respond join request:', err));
   };
 
   const deleteJoinRequest = (requestId: string) => {
     setJoinRequests(prev => prev.filter(r => r.id !== requestId));
+    fetch(`/api/join-requests/${encodeURIComponent(requestId)}`, { method: 'DELETE' }).catch(() => {});
   };
 
   const clearResolvedIncomingRequests = (userId: string) => {
     setJoinRequests(prev => prev.filter(r => !(r.receiverId === userId && r.status !== 'PENDING')));
+    fetch('/api/join-requests', { method: 'DELETE' }).catch(() => {});
   };
 
   // Teams & Challenges
   const createTeam = (teamData: Omit<Team, 'id' | 'captainId' | 'captainName' | 'captainPhone' | 'matchesPlayed' | 'matchesWon' | 'createdAt'>): Team => {
+    const tempId = `team_${Date.now()}`;
     const newTeam: Team = {
       ...teamData,
-      id: `team_${Date.now()}`,
+      id: tempId,
       captainId: currentUser.id,
       captainName: currentUser.name,
       captainPhone: currentUser.phone,
@@ -1159,19 +1198,48 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       createdAt: new Date().toISOString()
     };
     setTeams(prev => [newTeam, ...prev]);
+
+    fetch('/api/teams', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(teamData),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.success && d.team) {
+          setTeams((prev) => prev.map((t) => (t.id === tempId ? d.team : t)));
+        }
+      })
+      .catch((err) => console.error('Failed to persist team:', err));
+
     return newTeam;
   };
 
   const createChallenge = (chal: Omit<Challenge, 'id' | 'fromCaptainName' | 'fromCaptainPhone' | 'status' | 'createdAt'>): Challenge => {
+    const tempId = `chal_${Date.now()}`;
     const newChallenge: Challenge = {
       ...chal,
-      id: `chal_${Date.now()}`,
+      id: tempId,
       fromCaptainName: currentUser.name,
       fromCaptainPhone: currentUser.phone,
       status: 'PENDING',
       createdAt: new Date().toISOString()
     };
     setChallenges(prev => [newChallenge, ...prev]);
+
+    fetch('/api/challenges', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(chal),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.success && d.challenge) {
+          setChallenges((prev) => prev.map((c) => (c.id === tempId ? d.challenge : c)));
+        }
+      })
+      .catch((err) => console.error('Failed to persist challenge:', err));
+
     return newChallenge;
   };
 
@@ -1187,9 +1255,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
       return c;
     }));
+
+    fetch(`/api/challenges/${encodeURIComponent(challengeId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status, counterDate, counterTime }),
+    }).catch((err) => console.error('Failed to respond challenge:', err));
   };
 
   const submitMatchScore = (challengeId: string, winnerTeamId: string, scoreA: string, scoreB: string) => {
+    const chal = challenges.find((c) => c.id === challengeId);
     setChallenges(prev => prev.map(c => {
       if (c.id === challengeId) {
         return {
@@ -1207,27 +1282,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return c;
     }));
 
-    // Update teams stats
     setTeams(prev => prev.map(t => {
       if (t.id === winnerTeamId) {
         return { ...t, matchesPlayed: t.matchesPlayed + 1, matchesWon: t.matchesWon + 1 };
       }
+      if (chal && (t.id === chal.fromTeamId || t.id === chal.toTeamId)) {
+        return { ...t, matchesPlayed: t.matchesPlayed + 1 };
+      }
       return t;
     }));
+
+    fetch(`/api/challenges/${encodeURIComponent(challengeId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'SCORE', winnerTeamId, scoreA, scoreB }),
+    }).catch((err) => console.error('Failed to submit match score:', err));
   };
 
   // Reviews
   const addReview = (reviewData: Omit<Review, 'id' | 'playerId' | 'playerName' | 'createdAt'>) => {
+    const tempId = `rev_${Date.now()}`;
     const newReview: Review = {
       ...reviewData,
-      id: `rev_${Date.now()}`,
+      id: tempId,
       playerId: currentUser.id,
       playerName: currentUser.name,
       createdAt: new Date().toISOString()
     };
     setReviews(prev => [newReview, ...prev]);
 
-    // Recalculate average rating for ground
     const allGroundReviews = [newReview, ...reviews.filter(r => r.groundId === reviewData.groundId)];
     const avg = allGroundReviews.reduce((sum, r) => sum + r.rating, 0) / allGroundReviews.length;
     setGrounds(prev => prev.map(g => g.id === reviewData.groundId ? {
@@ -1235,10 +1318,37 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       avgRating: Number(avg.toFixed(1)),
       totalReviews: allGroundReviews.length
     } : g));
+
+    fetch('/api/reviews', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(reviewData),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.success && d.review) {
+          setReviews((prev) => prev.map((rv) => (rv.id === tempId ? d.review : rv)));
+          if (d.groundStats) {
+            setGrounds((prev) =>
+              prev.map((g) =>
+                g.id === reviewData.groundId
+                  ? { ...g, avgRating: d.groundStats.avgRating, totalReviews: d.groundStats.totalReviews }
+                  : g
+              )
+            );
+          }
+        }
+      })
+      .catch((err) => console.error('Failed to persist review:', err));
   };
 
   const replyToReview = (reviewId: string, reply: string) => {
     setReviews(prev => prev.map(r => r.id === reviewId ? { ...r, ownerReply: reply } : r));
+    fetch(`/api/reviews/${encodeURIComponent(reviewId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reply }),
+    }).catch((err) => console.error('Failed to persist review reply:', err));
   };
 
   const markNotificationRead = (id: string) => {
@@ -1269,7 +1379,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         grounds,
         addGround,
         updateGround,
-        toggleGroundStatus,
         bookings,
         createBooking,
         createOfflineBooking,
@@ -1311,7 +1420,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         addAuditLog,
         notifications,
         markNotificationRead,
-        unreadCount
+        unreadCount,
+        hasUnsavedOwnerDraft,
+        setHasUnsavedOwnerDraft,
+        pendingNavHref,
+        requestProtectedNavigation,
+        clearPendingNavHref
       }}
     >
       {children}

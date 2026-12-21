@@ -48,8 +48,16 @@ export async function GET(req: NextRequest) {
         groundPhone: b.ground?.phone || '',
         groundAddress: b.ground?.addressLine || '',
         playerId: b.playerId,
-        playerName: b.status === 'HELD' ? 'Reserved (In Checkout)' : b.player?.name || 'Player',
-        playerPhone: b.player?.phone || '',
+        playerName:
+          b.status === 'HELD'
+            ? 'Reserved (In Checkout)'
+            : b.bookingSource === 'OFFLINE' && b.offlinePlayerName
+            ? b.offlinePlayerName
+            : b.player?.name || 'Player',
+        playerPhone:
+          b.bookingSource === 'OFFLINE' && b.offlinePlayerPhone
+            ? b.offlinePlayerPhone
+            : b.player?.phone || '',
         date: b.date,
         startTime: b.startTime,
         endTime: b.endTime,
@@ -61,6 +69,11 @@ export async function GET(req: NextRequest) {
         utr: b.utr || undefined,
         advanceVerified: b.advanceVerified,
         refundPolicySnapshot: Array.isArray(b.refundPolicySnapshot) ? b.refundPolicySnapshot : [],
+        cancellationReason: b.cancellationReason || undefined,
+        refundAmount: b.refundAmount ?? undefined,
+        bookingSource: b.bookingSource || 'ONLINE',
+        paymentMode: b.paymentMode || undefined,
+        notes: b.notes || undefined,
         holdExpiresAt: b.holdExpiresAt?.toISOString() || null,
         createdAt: b.createdAt.toISOString(),
       })),

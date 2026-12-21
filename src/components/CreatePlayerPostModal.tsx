@@ -3,20 +3,14 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { 
   X, 
-  Users, 
   MapPin, 
   Calendar, 
   Clock, 
-  ShieldCheck, 
-  Sparkles, 
   Check, 
-  Radio, 
-  ChevronRight,
-  ChevronDown,
-  Send,
-  Zap,
-  Phone,
-  Search,
+  ChevronDown, 
+  Send, 
+  Phone, 
+  Search, 
   AlertCircle
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
@@ -64,6 +58,7 @@ export const CreatePlayerPostModal: React.FC<CreatePlayerPostModalProps> = ({
     currentUser, 
     grounds, 
     teams, 
+    localities,
     createAvailabilityPost, 
     createTeamPost 
   } = useApp();
@@ -86,8 +81,8 @@ export const CreatePlayerPostModal: React.FC<CreatePlayerPostModalProps> = ({
       }
     });
     const list = Array.from(areaSet);
-    return list.length > 0 ? list.sort() : ['Mota Varachha', 'Adajan', 'Vesu', 'Katargam', 'Pal'];
-  }, [grounds]);
+    return list.length > 0 ? list.sort() : localities;
+  }, [grounds, localities]);
 
   // Contact Phone State (Prefilled with clean 10-digit number without +91)
   const [contactPhone, setContactPhone] = useState<string>(() => cleanPhoneNumber(currentUser.phone));
@@ -99,7 +94,7 @@ export const CreatePlayerPostModal: React.FC<CreatePlayerPostModalProps> = ({
       return currentUser.homeArea;
     }
     const firstGroundArea = grounds.find(g => g.area && g.area.trim())?.area;
-    return firstGroundArea || registeredBoxAreas[0] || 'Mota Varachha';
+    return firstGroundArea || registeredBoxAreas[0] || '';
   });
   
   const todayStr = useMemo(() => getTodayDateString(), []);
@@ -211,8 +206,6 @@ export const CreatePlayerPostModal: React.FC<CreatePlayerPostModalProps> = ({
         date,
         timeWindow: formattedTimeWindow,
         centerArea,
-        lat: 21.2412,
-        lng: 72.8834,
         playerPhone: finalPhone
       });
     } else {
@@ -224,9 +217,7 @@ export const CreatePlayerPostModal: React.FC<CreatePlayerPostModalProps> = ({
         teamId: teams[0]?.id || `team_${Date.now()}`,
         teamName: finalTeamName,
         groundName: ground?.name || 'Box Cricket Arena',
-        area: ground?.area || 'Mota Varachha',
-        lat: ground?.lat || 21.2450,
-        lng: ground?.lng || 72.8890,
+        area: ground?.area || '',
         neededPlayers: Number(neededPlayers),
         date: teamDate,
         time: formattedTeamTime,

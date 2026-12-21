@@ -6,6 +6,7 @@ import { MapPin, Navigation, ExternalLink, Compass } from 'lucide-react';
 interface GroundMiniMapProps {
   lat: number;
   lng: number;
+  mapUrl?: string;
   groundName: string;
   addressLine: string;
   area: string;
@@ -15,6 +16,7 @@ interface GroundMiniMapProps {
 export function GroundMiniMap({
   lat,
   lng,
+  mapUrl,
   groundName,
   addressLine,
   area,
@@ -24,12 +26,18 @@ export function GroundMiniMap({
   const mapRef = useRef<any>(null);
   const [mapLoaded, setMapLoaded] = useState(false);
 
-  const safeLat = typeof lat === 'number' && !isNaN(lat) && lat !== 0 ? lat : 21.2450;
-  const safeLng = typeof lng === 'number' && !isNaN(lng) && lng !== 0 ? lng : 72.8890;
+  const hasCoords = typeof lat === 'number' && !isNaN(lat) && lat !== 0 && typeof lng === 'number' && !isNaN(lng) && lng !== 0;
+  const safeLat = hasCoords ? lat : 0;
+  const safeLng = hasCoords ? lng : 0;
 
-  const googleMapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${safeLat},${safeLng}`;
+  const googleMapsUrl = mapUrl?.trim()
+    ? mapUrl.trim()
+    : hasCoords
+    ? `https://www.google.com/maps/dir/?api=1&destination=${safeLat},${safeLng}`
+    : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([groundName, addressLine, area].filter(Boolean).join(', '))}`;
 
   useEffect(() => {
+    if (!hasCoords) return;
     let isMounted = true;
     const container = containerRef.current;
     if (!container) return;
@@ -160,7 +168,27 @@ export function GroundMiniMap({
         delete (container as any)._leaflet_id;
       }
     };
-  }, [safeLat, safeLng, groundName, addressLine, area]);
+  }, [hasCoords, safeLat, safeLng, groundName, addressLine, area]);
+
+  if (!hasCoords) {
+    return (
+      <div className={`relative rounded-3xl overflow-hidden border border-slate-200 bg-slate-50 flex flex-col items-center justify-center p-4 text-center ${height}`}>
+        <MapPin className="w-6 h-6 text-slate-400 mb-1.5" />
+        <p className="text-xs font-bold text-slate-700">{groundName}</p>
+        <p className="text-[11px] text-slate-500 mt-0.5">{addressLine || area || 'Exact GPS pin not set'}</p>
+        <a
+          href={googleMapsUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-3 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] flex items-center space-x-1.5"
+        >
+          <Navigation className="w-3 h-3 text-emerald-400" />
+          <span>Search in Google Maps</span>
+          <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+        </a>
+      </div>
+    );
+  }
 
   return (
     <div className="relative rounded-3xl overflow-hidden border border-slate-200 shadow-sm group">

@@ -12,18 +12,12 @@ import {
   CheckCircle2, 
   XCircle, 
   Clock, 
-  Download, 
   RotateCcw, 
-  Star, 
   ChevronRight,
-  Flag,
-  ArrowRight,
   Ticket,
   Plus,
-  AlertCircle,
   Search,
   X,
-  Filter,
   SlidersHorizontal,
   ChevronDown,
   ChevronUp,
@@ -35,7 +29,18 @@ import { formatSlotTimeRange, formatDateDisplay, getTodayDateString } from '@/li
 import { CancelBookingModal } from '@/components/CancelBookingModal';
 
 export default function MyBookingsPage() {
-  const { bookings, grounds, cancelBooking } = useApp();
+  const { bookings, grounds, currentUser } = useApp();
+
+  // Only show bookings belonging to the signed-in user
+  const myBookings = useMemo(() => {
+    if (!currentUser?.id && !currentUser?.phone) return [];
+    const userPhoneDigits = (currentUser.phone || '').replace(/\D/g, '').slice(-10);
+    return bookings.filter((b) => {
+      if (currentUser.id && b.playerId === currentUser.id) return true;
+      const bPhoneDigits = (b.playerPhone || '').replace(/\D/g, '').slice(-10);
+      return Boolean(userPhoneDigits && bPhoneDigits && userPhoneDigits === bPhoneDigits);
+    });
+  }, [bookings, currentUser?.id, currentUser?.phone]);
 
   // 1. Status Tabs: 'UPCOMING' | 'COMPLETED' | 'CANCELLED'
   const [tab, setTab] = useState<'UPCOMING' | 'COMPLETED' | 'CANCELLED'>('UPCOMING');
@@ -59,14 +64,14 @@ export default function MyBookingsPage() {
   const availableAreas = useMemo(() => {
     const areasSet = new Set<string>();
     grounds.forEach(g => { if (g.area) areasSet.add(g.area); });
-    bookings.forEach(b => { if (b.groundArea) areasSet.add(b.groundArea); });
+    myBookings.forEach(b => { if (b.groundArea) areasSet.add(b.groundArea); });
     return Array.from(areasSet).sort();
-  }, [grounds, bookings]);
+  }, [grounds, myBookings]);
 
   // Tab counts
-  const upcomingCount = useMemo(() => bookings.filter(b => b.status === 'CONFIRMED' || b.status === 'HELD').length, [bookings]);
-  const completedCount = useMemo(() => bookings.filter(b => b.status === 'COMPLETED').length, [bookings]);
-  const cancelledCount = useMemo(() => bookings.filter(b => b.status === 'CANCELLED').length, [bookings]);
+  const upcomingCount = useMemo(() => myBookings.filter(b => b.status === 'CONFIRMED' || b.status === 'HELD').length, [myBookings]);
+  const completedCount = useMemo(() => myBookings.filter(b => b.status === 'COMPLETED').length, [myBookings]);
+  const cancelledCount = useMemo(() => myBookings.filter(b => b.status === 'CANCELLED').length, [myBookings]);
 
   // Helper date matchers
   const isFilterActive = searchQuery.trim() !== '' || selectedArea !== 'ALL' || datePreset !== 'ALL_TIME';
@@ -99,7 +104,7 @@ export default function MyBookingsPage() {
   // Filtered List calculation
   const currentList = useMemo(() => {
     // 1. Tab filter
-    let list = bookings.filter(b => {
+    let list = myBookings.filter(b => {
       if (tab === 'UPCOMING') return b.status === 'CONFIRMED' || b.status === 'HELD';
       if (tab === 'COMPLETED') return b.status === 'COMPLETED';
       if (tab === 'CANCELLED') return b.status === 'CANCELLED';
@@ -185,7 +190,7 @@ export default function MyBookingsPage() {
     }
 
     return list;
-  }, [tab, bookings, selectedArea, datePreset, customFromDate, customToDate, searchQuery]);
+  }, [tab, myBookings, selectedArea, datePreset, customFromDate, customToDate, searchQuery]);
 
   const handleShareBooking = (b: Booking) => {
     const text = `🏏 Match Scheduled!\nVenue: ${b.groundName} (${b.boxName})\nDate: ${formatDateDisplay(b.date)}\nTime: ${formatSlotTimeRange(b.startTime, b.endTime)}\nAddress: ${b.groundAddress || b.groundArea}, Surat\nBooked via BoxKhel`;
@@ -509,8 +514,10 @@ export default function MyBookingsPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {currentList.map((b) => {
             const ground = grounds.find(g => g.id === b.groundId);
-            const groundImage = ground?.images?.[0] || 'https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=400';
-            const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${ground?.lat || 21.2450},${ground?.lng || 72.8890}`;
+            const groundImage = ground?.images?.[0] || '';
+            const mapsUrl = ground?.mapUrl
+              ? ground.mapUrl
+              : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([b.groundName, b.groundArea, ground?.city].filter(Boolean).join(' '))}`;
             const isConfirmed = b.status === 'CONFIRMED' || b.status === 'HELD';
             const isCompleted = b.status === 'COMPLETED';
             const isCancelled = b.status === 'CANCELLED';
@@ -550,15 +557,21 @@ export default function MyBookingsPage() {
                 {/* Match Info Body */}
                 <div className="p-4 space-y-3">
                   <div className="flex items-start space-x-3">
-                    <div className="relative w-16 h-16 rounded-2xl overflow-hidden flex-shrink-0 border border-slate-200">
-                      <img
-                        src={groundImage}
-                        alt={b.groundName}
-                        className="w-full h-full object-cover"
-                      />
-                      <div className="absolute bottom-1 left-1 px-1 rounded bg-black/60 text-[9px] font-black text-amber-400">
-                        ★ {ground?.avgRating || '4.8'}
-                      </div>
+                    <div className="relative w-16 h-16 rounded-2xl overflow-hidden flex-shrink-0 border border-slate-200 bg-emerald-950 flex items-center justify-center">
+                      {groundImage ? (
+                        <img
+                          src={groundImage}
+                          alt={b.groundName}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span className="text-xl">🏏</span>
+                      )}
+                      {ground?.totalReviews && ground.totalReviews > 0 && ground.avgRating > 0 ? (
+                        <div className="absolute bottom-1 left-1 px-1 rounded bg-black/60 text-[9px] font-black text-amber-400">
+                          ★ {ground.avgRating}
+                        </div>
+                      ) : null}
                     </div>
 
                     <div className="flex-1 min-w-0">
@@ -590,7 +603,7 @@ export default function MyBookingsPage() {
                         💳 Advance Paid (UPI)
                       </span>
                       <span className="text-emerald-950 font-black">
-                        ₹{b.advanceAmount} Paid • UTR #{b.utr || 'VERIFIED'}
+                        ₹{b.advanceAmount} Paid{b.utr ? ` • UTR #${b.utr}` : ''}
                       </span>
                     </div>
 
@@ -620,13 +633,20 @@ export default function MyBookingsPage() {
                         <span>Directions</span>
                       </a>
 
-                      <a
-                        href={`tel:${b.groundPhone || ground?.phone || '+919876543210'}`}
-                        className="py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 font-bold text-xs flex items-center justify-center space-x-1 transition-colors"
-                      >
-                        <Phone className="w-3.5 h-3.5" />
-                        <span>Call Owner</span>
-                      </a>
+                      {(b.groundPhone || ground?.phone) ? (
+                        <a
+                          href={`tel:${b.groundPhone || ground?.phone}`}
+                          className="py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 font-bold text-xs flex items-center justify-center space-x-1 transition-colors"
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                          <span>Call Owner</span>
+                        </a>
+                      ) : (
+                        <span className="py-2.5 rounded-xl bg-slate-100 text-slate-400 font-bold text-xs flex items-center justify-center space-x-1 cursor-not-allowed">
+                          <Phone className="w-3.5 h-3.5" />
+                          <span>No Phone</span>
+                        </span>
+                      )}
 
                       <button
                         type="button"
@@ -652,13 +672,15 @@ export default function MyBookingsPage() {
                       </button>
                     )}
 
-                    <Link
-                      href={`/ground/${b.groundId || 'ground_1'}`}
-                      className="text-emerald-700 hover:text-emerald-900 font-black text-[11px] flex items-center ml-auto transition-colors"
-                    >
-                      <span>View Ground Details</span>
-                      <ChevronRight className="w-3.5 h-3.5 ml-0.5" />
-                    </Link>
+                    {b.groundId && (
+                      <Link
+                        href={`/ground/${b.groundId}`}
+                        className="text-emerald-700 hover:text-emerald-900 font-black text-[11px] flex items-center ml-auto transition-colors"
+                      >
+                        <span>View Ground Details</span>
+                        <ChevronRight className="w-3.5 h-3.5 ml-0.5" />
+                      </Link>
+                    )}
                   </div>
 
                 </div>

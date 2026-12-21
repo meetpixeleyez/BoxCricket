@@ -8,25 +8,18 @@ import {
   MapPin, 
   Phone, 
   Map, 
-  Sparkles, 
-  ShieldCheck, 
-  Clock, 
-  Users, 
   Calendar, 
   ChevronLeft,
   ChevronRight, 
   CheckCircle2, 
-  AlertCircle,
-  ExternalLink,
   Info,
   Zap,
   X
 } from 'lucide-react';
 import { SlotPickerModal } from '@/components/SlotPickerModal';
 import { BookingCheckoutModal } from '@/components/BookingCheckoutModal';
-import { GroundMiniMap } from '@/components/GroundMiniMap';
 import { Box, TurfType } from '@/types';
-import { normalizeAmenity } from '@/lib/mockData';
+import { normalizeAmenity } from '@/lib/constants';
 import { getCurrentBoxPrice, getGroundCurrentMinPrice } from '@/lib/slotPricing';
 
 // Map registered amenities to visual icons with intelligent fallbacks
@@ -86,9 +79,19 @@ export default function GroundDetailPage() {
   const router = useRouter();
   const { grounds, reviews } = useApp();
 
-  const ground = grounds.find((g) => g.id === id) || grounds[0];
+  const ground = grounds.find((g) => g.id === id);
 
-  const [selectedBox, setSelectedBox] = useState<Box>(ground.boxes[0]);
+  const activeBoxes = useMemo(
+    () => (ground?.boxes || []).filter((b) => b.isActive !== false),
+    [ground?.boxes]
+  );
+
+  const [selectedBox, setSelectedBox] = useState<Box | undefined>(activeBoxes[0]);
+  useEffect(() => {
+    if (!selectedBox && activeBoxes[0]) {
+      setSelectedBox(activeBoxes[0]);
+    }
+  }, [activeBoxes, selectedBox]);
   const [isSlotPickerOpen, setIsSlotPickerOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [bookingDetails, setBookingDetails] = useState<any>(null);
@@ -97,7 +100,7 @@ export default function GroundDetailPage() {
   const groupedBoxes = useMemo(() => {
     const groups: Record<string, { type: TurfType; title: string; icon: string; desc: string; boxes: Box[] }> = {};
 
-    ground.boxes.forEach((box) => {
+    activeBoxes.forEach((box) => {
       const typeKey = box.type || 'THREE_SIXTY';
       if (!groups[typeKey]) {
         let title = '360° Net Turf Arena';
@@ -124,12 +127,10 @@ export default function GroundDetailPage() {
     });
 
     return Object.values(groups);
-  }, [ground.boxes]);
+  }, [activeBoxes]);
 
   // Hero Image Carousel State
-  const images = (ground?.images && ground.images.length > 0)
-    ? ground.images
-    : ["https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=800"];
+  const images = (ground?.images && ground.images.length > 0) ? ground.images : [];
 
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [isAutoScrolling, setIsAutoScrolling] = useState(true);
@@ -212,6 +213,21 @@ export default function GroundDetailPage() {
     setIsCheckoutOpen(true);
   };
 
+  if (!ground) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center p-6 text-center space-y-3">
+        <div className="text-sm font-bold text-slate-700">Loading ground details...</div>
+        <button
+          type="button"
+          onClick={() => router.push('/')}
+          className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+        >
+          Back to Home
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="pb-28 lg:px-8 lg:pt-6">
       
@@ -227,38 +243,51 @@ export default function GroundDetailPage() {
       >
         {/* Layered Images with smooth cross-fade animation */}
         <div className="relative w-full h-full">
-          {images.map((img, idx) => (
-            <img
-              key={idx}
-              src={img}
-              alt={`${ground.name} - Photo ${idx + 1}`}
-              className={`absolute inset-0 w-full h-full object-cover transition-all duration-700 ease-in-out ${
-                idx === currentImageIndex 
-                  ? 'opacity-100 scale-100 z-10' 
-                  : 'opacity-0 scale-105 pointer-events-none z-0'
-              }`}
-            />
-          ))}
+          {images.length > 0 ? (
+            images.map((img, idx) => (
+              <img
+                key={idx}
+                src={img}
+                alt={`${ground.name} - Photo ${idx + 1}`}
+                className={`absolute inset-0 w-full h-full object-cover transition-all duration-700 ease-in-out ${
+                  idx === currentImageIndex 
+                    ? 'opacity-100 scale-100 z-10' 
+                    : 'opacity-0 scale-105 pointer-events-none z-0'
+                }`}
+              />
+            ))
+          ) : (
+            <div className="w-full h-full bg-gradient-to-br from-emerald-950 via-emerald-900 to-slate-900 flex flex-col items-center justify-center text-emerald-200/80">
+              <span className="text-4xl mb-1.5">🏏</span>
+              <span className="text-xs font-bold uppercase tracking-wider">No Turf Photos Added</span>
+            </div>
+          )}
           <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/30 z-10 pointer-events-none" />
         </div>
         
-        {/* Verified Badge */}
-        <div className="absolute top-4 left-4 z-20 px-3 py-1 rounded-full bg-white/95 backdrop-blur-md text-emerald-800 font-extrabold text-xs flex items-center space-x-1.5 shadow-md">
+        {/* Status Badge */}
+        <div className="absolute top-4 left-4 z-20 px-3 py-1 rounded-full bg-white/95 backdrop-blur-md font-extrabold text-xs flex items-center space-x-1.5 shadow-md text-emerald-800">
           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-          <span>Verified Turf</span>
+          <span>Open for Play</span>
         </div>
 
         {/* Rating Badge */}
         <div className="absolute top-4 right-4 z-20 px-3 py-1 rounded-full bg-white/95 backdrop-blur-md text-slate-900 font-extrabold text-xs flex items-center space-x-1 shadow-md">
           <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
-          <span>{ground.avgRating}</span>
-          <span className="text-slate-400 font-normal">({ground.totalReviews})</span>
+          {ground.totalReviews > 0 ? (
+            <>
+              <span>{ground.avgRating}</span>
+              <span className="text-slate-400 font-normal">({ground.totalReviews})</span>
+            </>
+          ) : (
+            <span>New</span>
+          )}
         </div>
 
         {/* Location Tag */}
         <div className="absolute bottom-4 left-4 z-20 px-3 py-1 rounded-full bg-black/70 backdrop-blur-md text-white font-bold text-xs flex items-center space-x-1">
           <MapPin className="w-3.5 h-3.5 text-emerald-400" />
-          <span>{ground.area}, Surat</span>
+          <span>{ground.area}{ground.city ? `, ${ground.city}` : ''}</span>
         </div>
 
         {/* Previous Image Chevron */}
@@ -320,7 +349,7 @@ export default function GroundDetailPage() {
           </h1>
           <div className="flex items-center space-x-1.5 text-xs text-slate-500 mt-1 font-medium">
             <MapPin className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
-            <span>{ground.addressLine} • 1.8 km</span>
+            <span>{ground.addressLine}{ground.area ? `, ${ground.area}` : ''}</span>
           </div>
         </div>
 
@@ -328,9 +357,9 @@ export default function GroundDetailPage() {
         <div className="grid grid-cols-2 gap-3">
           <a
             href={
-              ground.lat && ground.lng && !(ground.lat === 21.1702 && ground.lng === 72.8311)
-                ? `https://www.google.com/maps?q=${ground.lat},${ground.lng}&z=17`
-                : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ground.name + ' ' + ground.area + ' Surat')}`
+              ground.mapUrl
+                ? ground.mapUrl
+                : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([ground.name, ground.area, ground.city].filter(Boolean).join(' '))}`
             }
             target="_blank"
             rel="noreferrer"
@@ -413,8 +442,12 @@ export default function GroundDetailPage() {
                             </div>
                             <div className="flex items-center gap-2 text-[10px] text-slate-500 font-medium mt-0.5">
                               <span>👥 Ideal {box.maxPlayers / 2}v{box.maxPlayers / 2} ({box.maxPlayers} Players)</span>
-                              <span>•</span>
-                              <span>⏰ {formatTimeAMPM(box.schedules?.[0]?.openTime || '06:00')} - {formatTimeAMPM(box.schedules?.[0]?.closeTime || '02:00')}</span>
+                              {box.schedules?.[0]?.openTime && box.schedules?.[0]?.closeTime && (
+                                <>
+                                  <span>•</span>
+                                  <span>⏰ {formatTimeAMPM(box.schedules[0].openTime)} - {formatTimeAMPM(box.schedules[0].closeTime)}</span>
+                                </>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -451,7 +484,22 @@ export default function GroundDetailPage() {
             new Set((ground.amenities || []).map(normalizeAmenity).filter(Boolean))
           );
 
-          return (
+          if (!ground) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center p-6 text-center space-y-3">
+        <div className="text-sm font-bold text-slate-700">Loading ground details...</div>
+        <button
+          type="button"
+          onClick={() => router.push('/')}
+          className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+        >
+          Back to Home
+        </button>
+      </div>
+    );
+  }
+
+  return (
             <div>
               <div className="flex items-center justify-between mb-2.5">
                 <h3 className="text-sm font-black text-slate-900">Ground Amenities</h3>
@@ -481,27 +529,27 @@ export default function GroundDetailPage() {
           );
         })()}
 
-        {/* 7. Location & Traffic Map */}
-        <div>
-          <div className="flex items-center justify-between mb-2.5">
-            <div>
-              <h3 className="text-sm font-black text-slate-900">Ground Location</h3>
-              <p className="text-[11px] text-slate-500 font-medium">{ground.addressLine}, {ground.area}</p>
-            </div>
-            <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
-              Live Pin
-            </span>
+        {/* 7. Ground Location & Direct Google Maps Redirect */}
+        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <h3 className="text-sm font-black text-slate-900">Ground Location</h3>
+            <p className="text-xs text-slate-600 font-medium">
+              {ground.addressLine}{ground.area ? `, ${ground.area}` : ''}{ground.city ? `, ${ground.city}` : ''}
+            </p>
           </div>
-
-          <GroundMiniMap
-            lat={ground.lat}
-            lng={ground.lng}
-            groundName={ground.name}
-            addressLine={ground.addressLine}
-            area={ground.area}
-            height="h-60"
-          />
+          <a
+            href={
+              ground.mapUrl
+                ? ground.mapUrl
+                : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([ground.name, ground.addressLine, ground.area, ground.city].filter(Boolean).join(' '))}`
+            }
+            target="_blank"
+            rel="noreferrer"
+            className="px-4 py-2.5 rounded-xl bg-[#065f46] hover:bg-[#047857] text-white text-xs font-bold flex items-center justify-center space-x-1.5 shadow-sm flex-shrink-0 transition-colors"
+          >
+            <Map className="w-4 h-4" />
+            <span>Get Directions</span>
+          </a>
         </div>
 
         {/* 8. Cancellation Policy (Shown only if Owner enabled refund policy) */}
@@ -541,14 +589,29 @@ export default function GroundDetailPage() {
             <h3 className="text-sm font-black text-slate-900">Player Reviews</h3>
             <span className="flex items-center text-xs font-bold text-slate-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
               <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500 mr-1" />
-              {ground.avgRating}
+              {ground.totalReviews > 0 ? ground.avgRating : 'New'}
             </span>
           </div>
 
           {(() => {
             const groundReviews = reviews.filter((r) => r.groundId === ground.id);
             if (groundReviews.length === 0) {
-              return (
+              if (!ground) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center p-6 text-center space-y-3">
+        <div className="text-sm font-bold text-slate-700">Loading ground details...</div>
+        <button
+          type="button"
+          onClick={() => router.push('/')}
+          className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+        >
+          Back to Home
+        </button>
+      </div>
+    );
+  }
+
+  return (
                 <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm text-xs text-slate-500 text-center">
                   No player reviews yet for this ground.
                 </div>
@@ -561,7 +624,22 @@ export default function GroundDetailPage() {
                 .join('')
                 .slice(0, 2)
                 .toUpperCase();
-              return (
+              if (!ground) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center p-6 text-center space-y-3">
+        <div className="text-sm font-bold text-slate-700">Loading ground details...</div>
+        <button
+          type="button"
+          onClick={() => router.push('/')}
+          className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+        >
+          Back to Home
+        </button>
+      </div>
+    );
+  }
+
+  return (
                 <div key={review.id} className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-2">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center space-x-2.5">
@@ -615,7 +693,7 @@ export default function GroundDetailPage() {
         isOpen={isSlotPickerOpen}
         onClose={() => setIsSlotPickerOpen(false)}
         ground={ground}
-        box={selectedBox}
+        box={selectedBox || ground.boxes[0]}
         onConfirm={handleSlotConfirm}
       />
 
@@ -625,7 +703,7 @@ export default function GroundDetailPage() {
           isOpen={isCheckoutOpen}
           onClose={() => setIsCheckoutOpen(false)}
           ground={ground}
-          box={selectedBox}
+          box={selectedBox || ground.boxes[0]}
           bookingDetails={bookingDetails}
         />
       )}

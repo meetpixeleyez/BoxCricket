@@ -6,45 +6,22 @@ import { useApp } from '@/context/AppContext';
 import { 
   Search, 
   SlidersHorizontal, 
-  Navigation, 
   MapPin, 
   Star, 
-  ChevronRight, 
-  Zap, 
   Trophy, 
   Users, 
   Calendar, 
-  Clock, 
-  CheckCircle2,
-  Sparkles,
   X,
   RotateCcw,
-  Compass,
   Check,
   Filter
 } from 'lucide-react';
 import { SlotPickerModal } from '@/components/SlotPickerModal';
 import { BookingCheckoutModal } from '@/components/BookingCheckoutModal';
 import { HomeMatchmakingCarousel } from '@/components/HomeMatchmakingCarousel';
-import { Ground, Box, TurfType } from '@/types';
-import { AMENITY_OPTIONS, normalizeAmenity } from '@/lib/mockData';
+import { Ground, Box } from '@/types';
+import { AMENITY_OPTIONS, normalizeAmenity } from '@/lib/constants';
 import { getGroundCurrentMinPrice } from '@/lib/slotPricing';
-
-// Haversine formula to calculate accurate distance in km
-function calculateDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  if (!lat1 || !lon1 || !lat2 || !lon2) return 1.8;
-  const R = 6371; // Earth's radius in km
-  const dLat = (lat2 - lat1) * (Math.PI / 180);
-  const dLon = (lon2 - lon1) * (Math.PI / 180);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(lat1 * (Math.PI / 180)) *
-      Math.cos(lat2 * (Math.PI / 180)) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Number((R * c).toFixed(1));
-}
 
 const TURF_TYPE_FILTERS = [
   { key: 'ALL', label: 'All Types', icon: '🏏' },
@@ -54,26 +31,16 @@ const TURF_TYPE_FILTERS = [
 ];
 
 export default function HomePage() {
-  const { grounds, t } = useApp();
+  const { grounds } = useApp();
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedArea, setSelectedArea] = useState('All Surat');
-
-  // ── Radius / Distance State ──────────────────────────────────────────────
-  const [selectedRadius, setSelectedRadius] = useState<number | null>(5); // 5km default
-  const [showRadiusModal, setShowRadiusModal] = useState(false);
-  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number }>({
-    lat: 21.2450, // Default Surat Mota Varachha
-    lng: 72.8890,
-  });
-  const [isLocating, setIsLocating] = useState(false);
-  const [locationStatus, setLocationStatus] = useState<string>('Surat Center (Default)');
+  const [selectedArea, setSelectedArea] = useState('All Areas');
 
   // ── Filter Modal State ───────────────────────────────────────────────────
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [selectedTurfType, setSelectedTurfType] = useState<string>('ALL');
   const [selectedAmenities, setSelectedAmenities] = useState<string[]>([]);
-  const [sortBy, setSortBy] = useState<'DISTANCE' | 'RATING' | 'PRICE_LOW' | 'PRICE_HIGH'>('DISTANCE');
+  const [sortBy, setSortBy] = useState<'RATING' | 'PRICE_LOW' | 'PRICE_HIGH'>('RATING');
 
   // Booking Modal Flow State
   const [selectedGround, setSelectedGround] = useState<Ground | null>(null);
@@ -82,95 +49,49 @@ export default function HomePage() {
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [bookingDetails, setBookingDetails] = useState<any>(null);
 
-  // ── 1. Grounds with calculated distance from user ────────────────────────
-  const groundsWithDistance = useMemo(() => {
-    return grounds.map((g) => {
-      const distance = calculateDistanceKm(
-        userCoords.lat,
-        userCoords.lng,
-        g.lat || 21.2450,
-        g.lng || 72.8890
-      );
-      return { ...g, distanceKm: distance };
-    });
-  }, [grounds, userCoords]);
+  // ── 1. Active Grounds ──
+  const activeGrounds = grounds;
 
-  // Grounds filtered by active radius distance
-  const groundsInRadius = useMemo(() => {
-    return groundsWithDistance.filter((g) => {
-      if (selectedRadius === null) return true;
-      return g.distanceKm <= selectedRadius;
-    });
-  }, [groundsWithDistance, selectedRadius]);
-
-  // ── 2. Extract ONLY Localities that have available boxes WITHIN active radius ───
+  // ── 2. Extract ONLY Localities that have available boxes ───
   const existingLocalities = useMemo(() => {
     const areaMap = new Map<string, number>();
-    groundsInRadius.forEach((g) => {
+    activeGrounds.forEach((g) => {
       if (g.area && g.area.trim()) {
         const key = g.area.trim();
         areaMap.set(key, (areaMap.get(key) || 0) + 1);
       }
     });
     return Array.from(areaMap.entries()).map(([name, count]) => ({ name, count }));
-  }, [groundsInRadius]);
+  }, [activeGrounds]);
 
-  // Auto-reset selectedArea if it falls outside the active radius
+  // Auto-reset selectedArea if it no longer exists
   React.useEffect(() => {
-    if (selectedArea !== 'All Surat') {
+    if (selectedArea !== 'All Areas') {
       const exists = existingLocalities.some(
         (loc) => loc.name.toLowerCase() === selectedArea.toLowerCase()
       );
       if (!exists) {
-        setSelectedArea('All Surat');
+        setSelectedArea('All Areas');
       }
     }
   }, [existingLocalities, selectedArea]);
 
-  // ── 3. Request User GPS Location ─────────────────────────────────────────
-  const handleDetectGPS = () => {
-    if (!navigator.geolocation) {
-      alert('Geolocation is not supported by your browser.');
-      return;
-    }
-    setIsLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setUserCoords({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-        });
-        setLocationStatus('Live GPS Detected 📍');
-        setIsLocating(false);
-      },
-      (err) => {
-        console.warn('GPS location error:', err.message);
-        setLocationStatus('GPS unavailable, using Surat default');
-        setIsLocating(false);
-      },
-      { timeout: 10000, enableHighAccuracy: true }
-    );
-  };
-
-  // ── 4. Filter and Sort Grounds ───────────────────────────────────────────
+  // ── 3. Filter and Sort Grounds ───────────────────────────────────────────
   const filteredGrounds = useMemo(() => {
-    return groundsWithDistance
+    return activeGrounds
       .filter((g) => {
         // Search query
         const matchesSearch =
           !searchQuery.trim() ||
           g.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
           g.area.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          g.city.toLowerCase().includes(searchQuery.toLowerCase()) ||
           g.addressLine.toLowerCase().includes(searchQuery.toLowerCase());
 
         // Area filter
         const matchesArea =
-          selectedArea === 'All Surat' ||
+          selectedArea === 'All Areas' ||
           g.area.toLowerCase() === selectedArea.toLowerCase();
-
-        // Radius filter
-        const matchesRadius =
-          selectedRadius === null || g.distanceKm <= selectedRadius;
 
         // Turf Type filter (supports ALL, THREE_SIXTY, CLOSED, OPEN)
         const matchesType =
@@ -191,14 +112,16 @@ export default function HomePage() {
         return (
           matchesSearch &&
           matchesArea &&
-          matchesRadius &&
           matchesType &&
           matchesAmenities
         );
       })
       .sort((a, b) => {
-        if (sortBy === 'DISTANCE') return a.distanceKm - b.distanceKm;
-        if (sortBy === 'RATING') return b.avgRating - a.avgRating;
+        if (sortBy === 'RATING') {
+          const ratingA = a.totalReviews > 0 ? a.avgRating : 0;
+          const ratingB = b.totalReviews > 0 ? b.avgRating : 0;
+          return ratingB - ratingA;
+        }
         if (sortBy === 'PRICE_LOW') {
           return getGroundCurrentMinPrice(a) - getGroundCurrentMinPrice(b);
         }
@@ -208,11 +131,9 @@ export default function HomePage() {
         return 0;
       });
   }, [
-    grounds,
+    activeGrounds,
     searchQuery,
     selectedArea,
-    selectedRadius,
-    userCoords,
     selectedTurfType,
     selectedAmenities,
     sortBy,
@@ -223,14 +144,14 @@ export default function HomePage() {
     let count = 0;
     if (selectedTurfType !== 'ALL') count++;
     if (selectedAmenities.length > 0) count += selectedAmenities.length;
-    if (sortBy !== 'DISTANCE') count++;
+    if (sortBy !== 'RATING') count++;
     return count;
   }, [selectedTurfType, selectedAmenities, sortBy]);
 
   const resetAllFilters = () => {
     setSelectedTurfType('ALL');
     setSelectedAmenities([]);
-    setSortBy('DISTANCE');
+    setSortBy('RATING');
   };
 
   // Dynamic Section Title & Subtitle based on active filters
@@ -238,27 +159,21 @@ export default function HomePage() {
     if (searchQuery.trim()) {
       return `Search Results for "${searchQuery.trim()}"`;
     }
-    if (selectedArea !== 'All Surat') {
+    if (selectedArea !== 'All Areas') {
       return `Box Cricket in ${selectedArea}`;
     }
-    if (selectedRadius !== null) {
-      return `Nearby Box Cricket`;
-    }
-    return 'All Box Cricket in Surat';
-  }, [searchQuery, selectedArea, selectedRadius]);
+    return 'All Box Cricket Grounds';
+  }, [searchQuery, selectedArea]);
 
   const sectionSubtitle = useMemo(() => {
     if (searchQuery.trim()) {
       return `${filteredGrounds.length} matching grounds found`;
     }
-    if (selectedArea !== 'All Surat') {
-      return `Verified cricket turfs located in ${selectedArea}`;
+    if (selectedArea !== 'All Areas') {
+      return `Box cricket turfs located in ${selectedArea}`;
     }
-    if (selectedRadius !== null) {
-      return `Within ${selectedRadius} km from your location`;
-    }
-    return 'All verified box cricket arenas across Surat';
-  }, [searchQuery, selectedArea, selectedRadius, filteredGrounds.length]);
+    return 'All box cricket arenas';
+  }, [searchQuery, selectedArea, filteredGrounds.length]);
 
   const handleOpenBooking = (ground: Ground, box?: Box) => {
     setSelectedGround(ground);
@@ -270,19 +185,6 @@ export default function HomePage() {
     setBookingDetails(details);
     setIsSlotPickerOpen(false);
     setIsCheckoutOpen(true);
-  };
-
-  const getTurfTypeName = (type: TurfType) => {
-    switch (type) {
-      case 'THREE_SIXTY':
-        return '360° Net Turf';
-      case 'CLOSED':
-        return 'Covered Roof Turf';
-      case 'OPEN':
-        return 'Open Sky Box';
-      default:
-        return 'Turf Box';
-    }
   };
 
   return (
@@ -314,21 +216,6 @@ export default function HomePage() {
               )}
             </div>
 
-            {/* Distance Range Pill Button */}
-            <button 
-              type="button"
-              onClick={() => setShowRadiusModal(true)}
-              className={`flex items-center space-x-1.5 px-3 sm:px-4 py-2.5 sm:py-3 rounded-2xl text-xs font-black transition-all shadow-sm flex-shrink-0 cursor-pointer ${
-                selectedRadius !== null 
-                  ? 'bg-emerald-50 border border-emerald-300 text-emerald-800 hover:bg-emerald-100'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-              }`}
-              title="Change radius range"
-            >
-              <Navigation className="w-3.5 h-3.5 text-emerald-600" />
-              <span>{selectedRadius !== null ? `${selectedRadius} km` : 'All km'}</span>
-            </button>
-
             {/* Filter Button with Active Count Badge */}
             <button
               type="button"
@@ -351,21 +238,21 @@ export default function HomePage() {
 
           {/* 2. Surat Area Horizontal Scroll Pills (ONLY from registered grounds) */}
           <div className="flex items-center space-x-2 overflow-x-auto no-scrollbar py-0.5">
-            {/* All Surat Pill */}
+            {/* All Areas Pill */}
             <button
               type="button"
-              onClick={() => setSelectedArea('All Surat')}
+              onClick={() => setSelectedArea('All Areas')}
               className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-all flex items-center space-x-1.5 flex-shrink-0 cursor-pointer ${
-                selectedArea === 'All Surat'
+                selectedArea === 'All Areas'
                   ? 'bg-[#065f46] text-white shadow-sm'
                   : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
               }`}
             >
-              <span>All Surat</span>
+              <span>All Areas</span>
               <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                selectedArea === 'All Surat' ? 'bg-emerald-800 text-emerald-100' : 'bg-slate-100 text-slate-600'
+                selectedArea === 'All Areas' ? 'bg-emerald-800 text-emerald-100' : 'bg-slate-100 text-slate-600'
               }`}>
-                {groundsInRadius.length}
+                {activeGrounds.length}
               </span>
             </button>
 
@@ -461,8 +348,7 @@ export default function HomePage() {
               <button
                 type="button"
                 onClick={() => {
-                  setSelectedRadius(null);
-                  setSelectedArea('All Surat');
+                  setSelectedArea('All Areas');
                   resetAllFilters();
                 }}
                 className="px-5 py-2.5 bg-emerald-700 text-white rounded-xl text-xs font-bold hover:bg-emerald-800 transition-colors cursor-pointer"
@@ -478,27 +364,40 @@ export default function HomePage() {
                 
                 {/* Photo & Badges */}
                 <div className="relative h-48 sm:h-52 w-full overflow-hidden bg-slate-900">
-                  <img
-                    src={ground.images[0] || "https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=800"}
-                    alt={ground.name}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                  />
+                  {ground.images?.[0] ? (
+                    <img
+                      src={ground.images[0]}
+                      alt={ground.name}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-gradient-to-br from-emerald-950 via-emerald-900 to-slate-900 flex flex-col items-center justify-center text-emerald-200/80">
+                      <span className="text-3xl mb-1">🏏</span>
+                      <span className="text-[11px] font-bold uppercase tracking-wider">No Turf Photo</span>
+                    </div>
+                  )}
                   
                   {/* Rating Badge */}
                   <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-white/95 backdrop-blur-md text-slate-900 font-black text-xs flex items-center space-x-1 shadow-md">
                     <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
-                    <span>{ground.avgRating}</span>
-                    <span className="text-slate-400 font-normal">({ground.totalReviews})</span>
+                    {ground.totalReviews > 0 ? (
+                      <>
+                        <span>{ground.avgRating}</span>
+                        <span className="text-slate-400 font-normal">({ground.totalReviews})</span>
+                      </>
+                    ) : (
+                      <span>New</span>
+                    )}
                   </div>
 
-                  {/* Accurate Real Distance Badge */}
+                  {/* Area & City Badge */}
                   <div className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md text-white font-bold text-xs shadow-md flex items-center space-x-1">
-                    <Navigation className="w-3 h-3 text-emerald-400" />
-                    <span>{ground.area} • {ground.distanceKm} km</span>
+                    <MapPin className="w-3 h-3 text-emerald-400" />
+                    <span>{ground.area}{ground.city ? `, ${ground.city}` : ''}</span>
                   </div>
 
-                  {/* Open Status Tag */}
-                  <div className="absolute bottom-3 left-3 px-2.5 py-0.5 rounded-full bg-emerald-950/85 backdrop-blur-md text-emerald-300 font-bold text-[11px] flex items-center space-x-1.5 border border-emerald-500/30">
+                  {/* Status Tag */}
+                  <div className="absolute bottom-3 left-3 px-2.5 py-0.5 rounded-full backdrop-blur-md font-bold text-[11px] flex items-center space-x-1.5 border bg-emerald-950/85 text-emerald-300 border-emerald-500/30">
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                     <span>Open for play</span>
                   </div>
@@ -520,7 +419,11 @@ export default function HomePage() {
                       </div>
                       <div className="text-right flex-shrink-0">
                         <div className="text-base font-black text-emerald-800">
-                          ₹{getGroundCurrentMinPrice(ground)}<span className="text-[10px] font-normal text-slate-400">/hr</span>
+                          {getGroundCurrentMinPrice(ground) > 0 ? (
+                            <>₹{getGroundCurrentMinPrice(ground)}<span className="text-[10px] font-normal text-slate-400">/hr</span></>
+                          ) : (
+                            <span className="text-xs font-bold text-slate-500">Rates TBD</span>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -594,108 +497,6 @@ export default function HomePage() {
       {/* ══════════════════════════════════════════════════════════════════════
           RADIUS / DISTANCE RANGE MODAL
       ══════════════════════════════════════════════════════════════════════ */}
-      {showRadiusModal && (
-        <div
-          onClick={() => setShowRadiusModal(false)}
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-200"
-        >
-          <div 
-            className="w-full max-w-lg bg-white rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-slate-200 space-y-4 animate-in slide-in-from-bottom-5 duration-200"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Header */}
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-              <div className="flex items-center space-x-2">
-                <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold">
-                  <Navigation className="w-4 h-4 text-emerald-600" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-black text-slate-900">Select Distance Range</h3>
-                  <p className="text-[10px] text-slate-500">{locationStatus}</p>
-                </div>
-              </div>
-              <button 
-                onClick={() => setShowRadiusModal(false)}
-                className="p-1.5 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-700"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* GPS Detection Action */}
-            <div className="p-3 bg-emerald-50/80 rounded-2xl border border-emerald-200 flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <Compass className="w-4 h-4 text-emerald-600" />
-                <span className="text-xs font-bold text-emerald-900">Detect Current GPS Location</span>
-              </div>
-              <button
-                onClick={handleDetectGPS}
-                disabled={isLocating}
-                className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white text-[11px] font-bold rounded-xl shadow-xs transition-all flex items-center space-x-1"
-              >
-                {isLocating ? (
-                  <span>Locating...</span>
-                ) : (
-                  <>
-                    <MapPin className="w-3 h-3" />
-                    <span>Detect</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            {/* Preset Distance Range Buttons */}
-            <div>
-              <label className="text-xs font-bold text-slate-700 block mb-2">
-                Maximum Radius from You:
-              </label>
-              <div className="grid grid-cols-2 gap-2.5">
-                {[
-                  { value: 3, label: '3 km', desc: 'Walking / Nearby' },
-                  { value: 5, label: '5 km', desc: 'Popular / Quick Drive' },
-                  { value: 10, label: '10 km', desc: 'Surat City Area' },
-                  { value: 15, label: '15 km', desc: 'Greater Surat' },
-                  { value: 25, label: '25 km', desc: 'Outskirts & Highway' },
-                  { value: null, label: 'All Surat', desc: 'No Distance Limit' },
-                ].map((item) => {
-                  const isSelected = selectedRadius === item.value;
-                  return (
-                    <button
-                      key={item.label}
-                      onClick={() => {
-                        setSelectedRadius(item.value);
-                        setShowRadiusModal(false);
-                      }}
-                      className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-                        isSelected
-                          ? 'border-emerald-600 bg-emerald-50/80 ring-2 ring-emerald-500/20 shadow-sm'
-                          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-black text-slate-900">{item.label}</span>
-                        {isSelected && <Check className="w-4 h-4 text-emerald-600 stroke-[3]" />}
-                      </div>
-                      <p className="text-[10px] text-slate-500 mt-0.5">{item.desc}</p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Close / Apply */}
-            <div className="pt-2">
-              <button
-                onClick={() => setShowRadiusModal(false)}
-                className="w-full py-3 bg-[#065f46] hover:bg-[#047857] text-white font-bold text-xs rounded-2xl transition-all shadow-md"
-              >
-                Apply Range ({selectedRadius !== null ? `${selectedRadius} km` : 'All Surat'})
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* ══════════════════════════════════════════════════════════════════════
           CLEAN & COMPREHENSIVE FILTER MODAL (Synced with Global Enums)
       ══════════════════════════════════════════════════════════════════════ */}
@@ -734,7 +535,6 @@ export default function HomePage() {
               </label>
               <div className="grid grid-cols-2 gap-2">
                 {[
-                  { key: 'DISTANCE', label: '📍 Nearest Distance' },
                   { key: 'RATING', label: '⭐ Highest Rated' },
                   { key: 'PRICE_LOW', label: '💰 Price: Low to High' },
                   { key: 'PRICE_HIGH', label: '💎 Price: High to Low' },

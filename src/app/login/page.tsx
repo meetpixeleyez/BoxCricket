@@ -8,20 +8,12 @@ import {
   ArrowRight, 
   ShieldCheck, 
   Loader2, 
-  CheckCircle2, 
   AlertCircle, 
   RefreshCw,
   ArrowLeft,
   Phone,
-  Check
 } from 'lucide-react';
 import { UserRole } from '@/types';
-
-const DEMO_NAMES: Record<string, string> = {
-  '9876543210': 'Hardik Patel',
-  '9876543211': 'Rajesh Shah',
-  '9876543212': 'Surat Admin',
-};
 
 export default function LoginPage() {
   const router = useRouter();
@@ -29,7 +21,7 @@ export default function LoginPage() {
 
   const [step, setStep] = useState<'PHONE' | 'OTP' | 'SELECT_ROLE'>('PHONE');
   const [pendingRoles, setPendingRoles] = useState<UserRole[]>([]);
-  const [phone, setPhone] = useState('9876543210');
+  const [phone, setPhone] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
   const [loading, setLoading] = useState(false);
@@ -102,7 +94,7 @@ export default function LoginPage() {
         setPhone(phoneToUse);
       }
       
-      setDevOtpHint(data.devOtp || '123456');
+      setDevOtpHint(data.devOtp || null);
       setStep('OTP');
       setTimer(45);
       setCanResend(false);
@@ -194,14 +186,14 @@ export default function LoginPage() {
         setCurrentUser({
           id: data.user.id,
           phone: data.user.phone,
-          name: data.user.name || DEMO_NAMES[phone] || 'Player',
+          name: data.user.name || 'Player',
           role: data.user.role as UserRole,
           city: data.user.city || 'Surat',
           photoUrl: data.user.photoUrl || undefined,
           isBlocked: false,
           playingRole: profile?.playingRole || 'ALL_ROUNDER',
           skillLevel: profile?.skillLevel || 'INTERMEDIATE',
-          homeArea: profile?.homeArea || 'Adajan',
+          homeArea: profile?.homeArea || '',
           createdAt: new Date().toISOString(),
         });
         if (Array.isArray(data.availableRoles)) {
@@ -343,46 +335,6 @@ export default function LoginPage() {
                   </>
                 )}
               </button>
-
-              {/* OR Divider */}
-              <div className="relative flex items-center justify-center pt-2">
-                <div className="border-t border-slate-200 w-full" />
-                <span className="bg-white px-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider absolute">
-                  OR
-                </span>
-              </div>
-
-              {/* Quick 1-Click Demo Accounts */}
-              <div className="pt-2">
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => { setPhone('9876543210'); handleSendOtp('9876543210'); }}
-                    className="p-2.5 rounded-2xl border border-slate-200 bg-slate-50/60 hover:bg-emerald-50 hover:border-emerald-300 text-center transition-all group"
-                  >
-                    <div className="font-black text-slate-900 group-hover:text-emerald-800 text-xs">Hardik</div>
-                    <div className="text-[10px] text-emerald-700 font-bold mt-0.5">🏏 Player</div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => { setPhone('9876543211'); handleSendOtp('9876543211'); }}
-                    className="p-2.5 rounded-2xl border border-slate-200 bg-slate-50/60 hover:bg-amber-50 hover:border-amber-300 text-center transition-all group"
-                  >
-                    <div className="font-black text-slate-900 group-hover:text-amber-800 text-xs">Rajesh</div>
-                    <div className="text-[10px] text-amber-700 font-bold mt-0.5">🏟️ Owner</div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => { setPhone('9876543212'); handleSendOtp('9876543212'); }}
-                    className="p-2.5 rounded-2xl border border-slate-200 bg-slate-50/60 hover:bg-rose-50 hover:border-rose-300 text-center transition-all group"
-                  >
-                    <div className="font-black text-slate-900 group-hover:text-rose-800 text-xs">Admin</div>
-                    <div className="text-[10px] text-rose-700 font-bold mt-0.5">🛡️ Admin</div>
-                  </button>
-                </div>
-              </div>
 
               {/* Don't have account footer link */}
               <div className="text-center pt-2 pb-6">

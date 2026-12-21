@@ -6,26 +6,17 @@ import {
   DollarSign, 
   TrendingUp, 
   Calendar, 
-  Clock, 
-  Users, 
   Phone, 
   MessageSquare, 
-  CheckCircle2, 
-  AlertCircle, 
   Plus, 
   Lock, 
   ArrowRight, 
-  ShieldCheck, 
-  Sparkles,
-  Check,
   ChevronRight,
-  Layers,
   Banknote,
-  Smartphone
 } from 'lucide-react';
-import { Ground, Booking } from '@/types';
+import { Ground } from '@/types';
 import { useApp } from '@/context/AppContext';
-import { formatTime12h, formatDateDisplay, getTodayDateString } from '@/lib/dateUtils';
+import { formatTime12h, getTodayDateString } from '@/lib/dateUtils';
 
 interface OwnerDashboardViewProps {
   ground: Ground;
@@ -36,9 +27,8 @@ interface OwnerDashboardViewProps {
 export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
   ground,
   onOpenBookingModal,
-  onNavigateTab
 }) => {
-  const { bookings, markBalancePaid, markBookingCompleted } = useApp();
+  const { bookings, markBalancePaid } = useApp();
   const todayDateStr = getTodayDateString();
 
   // Filter bookings for this ground
@@ -94,7 +84,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
         
         <div className="relative z-10 flex items-start justify-between">
           <div>
-            <div className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-emerald-700/60 border border-emerald-500/30 text-[11px] font-bold text-emerald-200 mb-2">
+            <div className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold mb-2 bg-emerald-700/60 border-emerald-500/30 text-emerald-200">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
               <span>Turf Active & Open</span>
             </div>

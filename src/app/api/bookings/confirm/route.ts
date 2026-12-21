@@ -21,11 +21,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, message: 'Missing hold ID.' }, { status: 400 });
     }
 
-    // Mock hold fallback
-    if (String(holdId).startsWith('HOLD-')) {
-      return NextResponse.json({ success: true, isLocalMock: true });
-    }
-
     const now = new Date();
     const held = await prisma.booking.findUnique({ where: { id: holdId } });
 
@@ -73,7 +68,7 @@ export async function POST(req: NextRequest) {
       data: {
         status: 'CONFIRMED',
         holdExpiresAt: null,
-        utr: utr || 'UPI-REF-AUTO',
+        utr: utr || null,
         paymentStatus,
       },
     });

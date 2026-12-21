@@ -20,7 +20,7 @@ import { useApp } from '@/context/AppContext';
 const NavigationContent: React.FC = () => {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { currentUser } = useApp();
+  const { currentUser, requestProtectedNavigation } = useApp();
 
   const isOwner = currentUser.role === 'OWNER';
   const isAdmin = currentUser.role === 'ADMIN';
@@ -107,6 +107,11 @@ const NavigationContent: React.FC = () => {
           <Link
             key={item.label}
             href={item.href}
+            onClick={(e) => {
+              if (!requestProtectedNavigation(item.href)) {
+                e.preventDefault();
+              }
+            }}
             className={`flex flex-col items-center justify-center py-0.5 px-2.5 rounded-xl transition-all ${
               isActive
                 ? 'text-[#065f46] font-extrabold'

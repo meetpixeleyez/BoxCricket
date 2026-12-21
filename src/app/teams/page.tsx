@@ -6,56 +6,43 @@ import {
   Swords, 
   Trophy, 
   Users, 
-  Plus, 
-  ShieldCheck, 
-  Calendar, 
-  Clock, 
-  MapPin, 
-  CheckCircle, 
   X, 
   Check, 
-  Sparkles,
-  Phone,
   Flame,
-  Award,
-  ChevronRight
 } from 'lucide-react';
-import { Challenge, Team } from '@/types';
+import { Team } from '@/types';
 
 export default function TeamsChallengesPage() {
   const { 
     currentUser, 
     teams, 
     createTeam, 
-    challenges, 
     createChallenge, 
-    respondChallenge, 
-    submitMatchScore,
-    grounds, 
-    t 
+    grounds,
+    localities,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'CHALLENGES' | 'LEADERBOARD' | 'MY_TEAM'>('CHALLENGES');
   const [showCreateTeamModal, setShowCreateTeamModal] = useState(false);
   const [showChallengeModal, setShowChallengeModal] = useState<Team | null>(null);
-  const [showScoreModal, setShowScoreModal] = useState<Challenge | null>(null);
 
   // Form: Create Team
   const [newTeamName, setNewTeamName] = useState('');
-  const [newTeamArea, setNewTeamArea] = useState('Mota Varachha');
-  const [member1Name, setMember1Name] = useState('');
-  const [member1Phone, setMember1Phone] = useState('');
+  const [newTeamArea, setNewTeamArea] = useState(currentUser.homeArea || localities[0] || '');
+  const [member1Name] = useState('');
+  const [member1Phone] = useState('');
 
   // Form: Challenge
   const [challengeDate, setChallengeDate] = useState(new Date().toISOString().split('T')[0]);
   const [challengeTime, setChallengeTime] = useState('09:00 PM');
-  const [challengeOvers, setChallengeOvers] = useState(8);
-  const [challengeGround, setChallengeGround] = useState('Kings Box Cricket Arena');
+  const [challengeOvers] = useState(8);
+  const [challengeGround, setChallengeGround] = useState(grounds[0]?.name || '');
 
-  // Form: Scorecard
-  const [scoreA, setScoreA] = useState('68/4 (8.0 ov)');
-  const [scoreB, setScoreB] = useState('64/6 (8.0 ov)');
-  const [winnerTeamId, setWinnerTeamId] = useState('');
+  React.useEffect(() => {
+    if (!challengeGround && grounds.length > 0) {
+      setChallengeGround(grounds[0].name);
+    }
+  }, [grounds, challengeGround]);
 
   const myTeam = teams.find(t => t.captainId === currentUser.id || t.members.some(m => m.userId === currentUser.id));
 
@@ -69,7 +56,7 @@ export default function TeamsChallengesPage() {
       area: newTeamArea,
       members: [
         { userId: currentUser.id, name: currentUser.name, phone: currentUser.phone, role: currentUser.playingRole || 'ALL_ROUNDER' },
-        ...(member1Name.trim() ? [{ userId: `u_${Date.now()}`, name: member1Name.trim(), phone: member1Phone || '9825000000', role: 'BATSMAN' as const }] : [])
+        ...(member1Name.trim() ? [{ userId: `u_${Date.now()}`, name: member1Name.trim(), phone: member1Phone.trim(), role: 'BATSMAN' as const }] : [])
       ]
     });
 
@@ -98,12 +85,6 @@ export default function TeamsChallengesPage() {
     setActiveTab('CHALLENGES');
   };
 
-  const handleSubmitScorecard = () => {
-    if (!showScoreModal || !winnerTeamId) return;
-    submitMatchScore(showScoreModal.id, winnerTeamId, scoreA, scoreB);
-    setShowScoreModal(null);
-  };
-
   return (
     <div className="px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 space-y-5 pb-24 md:pb-10">
       
@@ -112,7 +93,7 @@ export default function TeamsChallengesPage() {
         <div className="flex items-center justify-between">
           <span className="text-[10px] font-black uppercase tracking-wider text-emerald-200 flex items-center space-x-1">
             <Flame className="w-3.5 h-3.5 text-[#ff6813]" />
-            <span>Surat Box League 2026</span>
+            <span>Surat Box League {new Date().getFullYear()}</span>
           </span>
           <button
             onClick={() => setShowCreateTeamModal(true)}
@@ -233,7 +214,7 @@ export default function TeamsChallengesPage() {
           </div>
 
           <div className="rounded-3xl bg-white border border-slate-200 divide-y divide-slate-100 shadow-sm overflow-hidden text-xs">
-            {teams.sort((a,b) => b.matchesWon - a.matchesWon).map((team, idx) => (
+            {[...teams].sort((a,b) => b.matchesWon - a.matchesWon).map((team, idx) => (
               <div key={team.id} className="p-3.5 flex items-center justify-between">
                 <div className="flex items-center space-x-3">
                   <div className={`w-6 h-6 rounded-full flex items-center justify-center font-black text-[11px] ${
@@ -340,7 +321,7 @@ export default function TeamsChallengesPage() {
                   onChange={(e) => setNewTeamArea(e.target.value)}
                   className="w-full p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-900 focus:outline-none focus:border-emerald-600"
                 >
-                  {['Mota Varachha', 'Adajan', 'Vesu', 'Katargam', 'Pal'].map((a) => (
+                  {localities.map((a) => (
                     <option key={a} value={a}>{a}</option>
                   ))}
                 </select>

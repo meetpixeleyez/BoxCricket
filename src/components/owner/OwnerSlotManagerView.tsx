@@ -1,31 +1,18 @@
 "use client";
 
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
-  Calendar, 
   Clock, 
   Lock, 
   Unlock, 
-  User, 
   Phone, 
   MessageSquare, 
-  CheckCircle2, 
-  AlertCircle, 
   Plus, 
-  RefreshCw, 
-  Info, 
-  DollarSign, 
-  ChevronLeft, 
-  ChevronRight, 
-  ShieldAlert, 
-  Zap, 
-  Sparkles,
-  Filter
 } from 'lucide-react';
 import { Ground, Box, Booking } from '@/types';
 import { getSlotPriceForBox, getCurrentBoxPrice } from '@/lib/slotPricing';
 import { useApp } from '@/context/AppContext';
-import { formatTime12h, formatDateDisplay } from '@/lib/dateUtils';
+import { formatTime12h } from '@/lib/dateUtils';
 
 interface OwnerSlotManagerViewProps {
   ground: Ground;
@@ -92,7 +79,7 @@ export const OwnerSlotManagerView: React.FC<OwnerSlotManagerViewProps> = ({
     const openTimeStr = schedule?.openTime || '06:00';
     const closeTimeStr = schedule?.closeTime || '02:00';
     const intervalMinutes = activeBox?.slotMinutes || 60; // 60, 90, 120 mins
-    const basePrice = schedule?.pricePerHour || activeBox?.basePrice || 900;
+    const basePrice = schedule?.pricePerHour || activeBox?.basePrice || 0;
 
     // Parse open & close minutes
     const [oh, om] = openTimeStr.split(':').map(Number);
@@ -101,8 +88,11 @@ export const OwnerSlotManagerView: React.FC<OwnerSlotManagerViewProps> = ({
     let startTotal = (oh || 0) * 60 + (om || 0);
     let endTotal = (ch || 0) * 60 + (cm || 0);
 
-    // If closeTime <= openTime, it rolls over into next morning (e.g., 06:00 to 02:00 AM next day)
-    if (endTotal <= startTotal) {
+    // Treat 00:00 - 23:59 ("24 Hours Open") as full 24h (1440 mins) so 11 PM - 12 AM slot is included
+    if (openTimeStr === '00:00' && closeTimeStr === '23:59') {
+      endTotal = 24 * 60;
+    } else if (endTotal <= startTotal) {
+      // If closeTime <= openTime, it rolls over into next morning (e.g., 06:00 to 02:00 AM next day)
       endTotal += 24 * 60;
     }
 

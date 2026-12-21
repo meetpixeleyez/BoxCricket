@@ -71,7 +71,7 @@ export async function getServerSession() {
       where: { id: payload.userId },
       include: {
         grounds: {
-          select: { id: true, name: true, city: true, status: true },
+          select: { id: true, name: true, city: true },
         },
       },
     });
@@ -125,9 +125,9 @@ export async function generateAndSendOTP(phone: string): Promise<{
     };
   }
 
-  // Generate 6 digit OTP (in dev or demo numbers, use deterministic/easy or random)
-  const isDemo = ['+919876543210', '+919876543211', '+919876543212'].includes(normalizedPhone);
-  const otpCode = isDemo ? '123456' : Math.floor(100000 + Math.random() * 900000).toString();
+  // Generate 6-digit OTP
+  const isDev = process.env.NODE_ENV === 'development';
+  const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
 
   // 5-minute expiry
   const entry: OTPEntry = {
@@ -147,7 +147,7 @@ export async function generateAndSendOTP(phone: string): Promise<{
   return {
     success: true,
     message: 'OTP sent successfully to your phone.',
-    devOtp: otpCode, // Always provide in dev/testing for smooth UX
+    devOtp: isDev ? otpCode : undefined,
   };
 }
 
@@ -166,8 +166,8 @@ export function verifyOTP(
   
   const entry = otpStore.get(normalizedPhone) || otpStore.get(rawDigits) || otpStore.get(phone);
 
-  // Allow standard dev OTP 123456 or exact code match
-  if (cleanInput === '123456' || (entry && entry.code === cleanInput)) {
+  // Exact code match against generated OTP
+  if (entry && entry.code === cleanInput) {
     if (consume) {
       otpStore.delete(normalizedPhone);
       otpStore.delete(rawDigits);
@@ -193,7 +193,7 @@ export function verifyOTP(
 
   if (entry.code !== cleanInput) {
     entry.attempts += 1;
-    return { success: false, message: `Invalid OTP. Please enter ${entry.code}.` };
+    return { success: false, message: 'Invalid OTP. Please check the 6-digit code and try again.' };
   }
 
   if (consume) {

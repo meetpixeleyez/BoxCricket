@@ -18,15 +18,12 @@ import {
   Save, 
   Edit3,
   CheckCircle2,
-  Sparkles,
   LogOut,
   LogIn,
-  ShieldCheck,
   Building2,
   LayoutDashboard,
   CalendarDays,
   ClipboardList,
-  Banknote,
   QrCode,
   ArrowRight
 } from 'lucide-react';
@@ -34,16 +31,16 @@ import { PlayingRole, SkillLevel } from '@/types';
 
 export default function ProfilePage() {
   const router = useRouter();
-  const { currentUser, setCurrentUser, isAuthenticated, logout, grounds, updateGround, localities, availableRoles } = useApp();
+  const { currentUser, setCurrentUser, isAuthenticated, logout, grounds, updateGround, localities, availableRoles, teams } = useApp();
 
   const isOwner = currentUser.role === 'OWNER';
   const isAdmin = currentUser.role === 'ADMIN';
   const existingGround = grounds.find(
-    (g) => g.ownerPhone === currentUser.phone || g.ownerId === currentUser.id
-  ) || grounds[0];
+    (g) => g.ownerId === currentUser.id || (currentUser.phone && g.ownerPhone === currentUser.phone)
+  );
 
-  const [name, setName] = useState(currentUser.name || 'Hardik Patel');
-  const [homeArea, setHomeArea] = useState(currentUser.homeArea || 'Mota Varachha');
+  const [name, setName] = useState(currentUser.name || '');
+  const [homeArea, setHomeArea] = useState(currentUser.homeArea || '');
   const [city, setCity] = useState(currentUser.city || 'Surat');
   const [playingRole, setPlayingRole] = useState<PlayingRole>(currentUser.playingRole || 'ALL_ROUNDER');
   const [skillLevel, setSkillLevel] = useState<SkillLevel>(currentUser.skillLevel || 'INTERMEDIATE');
@@ -54,8 +51,11 @@ export default function ProfilePage() {
   const [isEditing, setIsEditing] = useState(false);
   const [isEditingOwner, setIsEditingOwner] = useState(false);
   const [isEditingUpi, setIsEditingUpi] = useState(false);
-  const [upiIdInput, setUpiIdInput] = useState(existingGround?.paymentSettings?.upiId || 'royalbox@okhdfcbank');
-  const [advancePercentInput, setAdvancePercentInput] = useState<number>(existingGround?.paymentSettings?.advanceValue || 30);
+  const [upiIdInput, setUpiIdInput] = useState(existingGround?.paymentSettings?.upiId || '');
+  const [advanceTypeInput, setAdvanceTypeInput] = useState<'PERCENT' | 'FIXED'>(
+    existingGround?.paymentSettings?.advanceType === 'FIXED' ? 'FIXED' : 'PERCENT'
+  );
+  const [advancePercentInput, setAdvancePercentInput] = useState<number>(existingGround?.paymentSettings?.advanceValue ?? 30);
   const [qrImageUrlInput, setQrImageUrlInput] = useState<string>(existingGround?.paymentSettings?.qrImageUrl || '');
   const [uploadingQr, setUploadingQr] = useState(false);
   const [upiError, setUpiError] = useState<string | null>(null);
@@ -67,18 +67,35 @@ export default function ProfilePage() {
 
   React.useEffect(() => {
     if (currentUser) {
-      setName(currentUser.name || 'Hardik Patel');
-      setHomeArea(currentUser.homeArea || 'Mota Varachha');
+      setName(currentUser.name || '');
+      setHomeArea(currentUser.homeArea || '');
       setCity(currentUser.city || 'Surat');
       setPlayingRole(currentUser.playingRole || 'ALL_ROUNDER');
       setSkillLevel(currentUser.skillLevel || 'INTERMEDIATE');
     }
     if (existingGround) {
-      setUpiIdInput(existingGround.paymentSettings?.upiId || 'royalbox@okhdfcbank');
-      setAdvancePercentInput(existingGround.paymentSettings?.advanceValue || 30);
+      setUpiIdInput(existingGround.paymentSettings?.upiId || '');
+      setAdvanceTypeInput(existingGround.paymentSettings?.advanceType === 'FIXED' ? 'FIXED' : 'PERCENT');
+      setAdvancePercentInput(existingGround.paymentSettings?.advanceValue ?? 30);
       setQrImageUrlInput(existingGround.paymentSettings?.qrImageUrl || '');
     }
   }, [currentUser, existingGround]);
+
+  const myTeams = teams.filter(
+    (t) =>
+      t.captainId === currentUser.id ||
+      t.members?.some((m) => m.userId === currentUser.id || (currentUser.phone && m.phone === currentUser.phone))
+  );
+
+  const profileCompletion = Math.min(
+    100,
+    (name.trim() ? 20 : 0) +
+      (currentUser.phone ? 20 : 0) +
+      (homeArea.trim() ? 20 : 0) +
+      (currentUser.photoUrl ? 20 : 0) +
+      (playingRole ? 10 : 0) +
+      (skillLevel ? 10 : 0)
+  );
 
   const compressImageToDataUrl = (file: File): Promise<string> => {
     return new Promise((resolve, reject) => {
@@ -176,7 +193,7 @@ export default function ProfilePage() {
 
   const handleSave = async () => {
     const cleanName = name.trim() || currentUser.name;
-    const cleanArea = homeArea.trim() || 'Mota Varachha';
+    const cleanArea = homeArea.trim();
     const cleanCity = city.trim() || 'Surat';
     setCurrentUser({
       ...currentUser,
@@ -207,8 +224,8 @@ export default function ProfilePage() {
   };
 
   const handleCancelEdit = () => {
-    setName(currentUser.name || 'Hardik Patel');
-    setHomeArea(currentUser.homeArea || 'Mota Varachha');
+    setName(currentUser.name || '');
+    setHomeArea(currentUser.homeArea || '');
     setCity(currentUser.city || 'Surat');
     setPlayingRole(currentUser.playingRole || 'ALL_ROUNDER');
     setSkillLevel(currentUser.skillLevel || 'INTERMEDIATE');
@@ -243,7 +260,8 @@ export default function ProfilePage() {
     if (!file) return;
 
     setUpiError(null);
-    if (!file.type.startsWith('image/')) {
+    const isImage = file.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp)$/i.test(file.name);
+    if (!isImage) {
       setUpiError('Please select a valid QR image file (JPG, PNG, WEBP).');
       return;
     }
@@ -255,9 +273,18 @@ export default function ProfilePage() {
     setUploadingQr(true);
     try {
       const compressedQr = await compressImageToDataUrl(file);
-      setQrImageUrlInput(compressedQr);
+      const res = await fetch('/api/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl: compressedQr }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success || !data.url) {
+        throw new Error(data?.message || 'Failed to upload QR image.');
+      }
+      setQrImageUrlInput(data.url);
     } catch (err: any) {
-      setUpiError(err?.message || 'Failed to process QR image.');
+      setUpiError(err?.message || 'Failed to upload QR image.');
     } finally {
       setUploadingQr(false);
     }
@@ -265,11 +292,20 @@ export default function ProfilePage() {
 
   const handleSaveUpiSettings = async () => {
     const cleanUpi = upiIdInput.trim();
-    if (!cleanUpi || !cleanUpi.includes('@')) {
+    if (!cleanUpi || !/^[\w.\-_]{2,256}@[a-zA-Z0-9]{2,64}$/.test(cleanUpi)) {
       setUpiError('Please enter a valid UPI ID (e.g. name@okaxis).');
       return;
     }
-    const clampedAdvance = Math.min(100, Math.max(10, Number(advancePercentInput) || 30));
+    const rawAdv = Number(advancePercentInput);
+    if (!Number.isFinite(rawAdv) || rawAdv < 0 || (advanceTypeInput === 'PERCENT' && rawAdv > 100)) {
+      setUpiError(
+        advanceTypeInput === 'PERCENT'
+          ? 'Advance percentage must be between 0% and 100%.'
+          : 'Fixed advance amount must be ₹0 or greater.'
+      );
+      return;
+    }
+    const normalizedAdvance = Math.round(rawAdv);
     setUpiError(null);
     const nextPaymentSettings = {
       ...(existingGround?.paymentSettings || {
@@ -282,8 +318,9 @@ export default function ProfilePage() {
         ],
       }),
       upiId: cleanUpi,
-      advanceType: 'PERCENT' as const,
-      advanceValue: clampedAdvance,
+      advanceEnabled: normalizedAdvance > 0,
+      advanceType: advanceTypeInput,
+      advanceValue: normalizedAdvance,
       qrImageUrl: qrImageUrlInput.trim(),
     };
 
@@ -555,15 +592,22 @@ export default function ProfilePage() {
                 <span>Direct UPI Settlement</span>
               </span>
               <div className="flex items-center space-x-2">
-                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                  Active & Verified
-                </span>
+                {existingGround.paymentSettings?.upiId ? (
+                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                    Active & Verified
+                  </span>
+                ) : (
+                  <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
+                    Not Configured
+                  </span>
+                )}
                 {!isEditingUpi ? (
                   <button
                     type="button"
                     onClick={() => {
-                      setUpiIdInput(existingGround.paymentSettings?.upiId || 'royalbox@okhdfcbank');
-                      setAdvancePercentInput(existingGround.paymentSettings?.advanceValue || 30);
+                      setUpiIdInput(existingGround.paymentSettings?.upiId || '');
+                      setAdvanceTypeInput(existingGround.paymentSettings?.advanceType === 'FIXED' ? 'FIXED' : 'PERCENT');
+                      setAdvancePercentInput(existingGround.paymentSettings?.advanceValue ?? 30);
                       setQrImageUrlInput(existingGround.paymentSettings?.qrImageUrl || '');
                       setUpiError(null);
                       setIsEditingUpi(true);
@@ -603,34 +647,98 @@ export default function ProfilePage() {
                   />
                 </div>
 
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                    Advance Required (%)
+                <div className="space-y-2">
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                    Advance Type &amp; Amount
                   </label>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {[20, 30, 50, 100].map((pct) => (
-                      <button
-                        key={pct}
-                        type="button"
-                        onClick={() => setAdvancePercentInput(pct)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                          advancePercentInput === pct
-                            ? 'bg-[#065f46] text-white border-[#065f46]'
-                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-                        }`}
-                      >
-                        {pct}%
-                      </button>
-                    ))}
-                    <input
-                      type="number"
-                      min={10}
-                      max={100}
-                      value={advancePercentInput}
-                      onChange={(e) => setAdvancePercentInput(Number(e.target.value))}
-                      className="w-20 text-xs font-bold text-slate-900 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 focus:outline-none focus:border-emerald-600"
-                    />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAdvanceTypeInput('PERCENT');
+                        if (advancePercentInput > 100 || advancePercentInput <= 0) {
+                          setAdvancePercentInput(30);
+                        }
+                      }}
+                      className={`py-1.5 px-2.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                        advanceTypeInput === 'PERCENT'
+                          ? 'bg-[#065f46] text-white border-[#065f46]'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      Percentage (%)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAdvanceTypeInput('FIXED');
+                        if (advancePercentInput <= 100) {
+                          setAdvancePercentInput(200);
+                        }
+                      }}
+                      className={`py-1.5 px-2.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                        advanceTypeInput === 'FIXED'
+                          ? 'bg-[#065f46] text-white border-[#065f46]'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      Fixed Amount (₹)
+                    </button>
                   </div>
+
+                  {advanceTypeInput === 'PERCENT' ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[20, 30, 50, 100, 0].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => setAdvancePercentInput(pct)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                            advancePercentInput === pct
+                              ? 'bg-[#065f46] text-white border-[#065f46]'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {pct === 0 ? '0% (No Adv)' : `${pct}%`}
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={advancePercentInput}
+                        onChange={(e) => setAdvancePercentInput(Number(e.target.value))}
+                        className="w-20 text-xs font-bold text-slate-900 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 focus:outline-none focus:border-emerald-600"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[200, 300, 500, 0].map((amt) => (
+                        <button
+                          key={amt}
+                          type="button"
+                          onClick={() => setAdvancePercentInput(amt)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                            advancePercentInput === amt
+                              ? 'bg-[#065f46] text-white border-[#065f46]'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {amt === 0 ? '₹0 (No Adv)' : `₹${amt}`}
+                        </button>
+                      ))}
+                      <div className="flex items-center bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 focus-within:border-emerald-600">
+                        <span className="text-[11px] font-bold text-slate-400 mr-1">₹</span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={advancePercentInput}
+                          onChange={(e) => setAdvancePercentInput(Number(e.target.value))}
+                          className="w-16 text-xs font-bold text-slate-900 bg-transparent focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -696,11 +804,17 @@ export default function ProfilePage() {
               <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100 text-xs space-y-1">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Linked UPI ID:</span>
-                  <span className="font-bold text-slate-900">{existingGround.paymentSettings?.upiId || 'royalbox@okhdfcbank'}</span>
+                  <span className="font-bold text-slate-900">{existingGround.paymentSettings?.upiId || 'Not configured'}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Advance Required:</span>
-                  <span className="font-bold text-[#065f46]">{existingGround.paymentSettings?.advanceValue || 30}% (Instant UPI)</span>
+                  <span className="font-bold text-[#065f46]">
+                    {existingGround.paymentSettings?.advanceEnabled && (existingGround.paymentSettings?.advanceValue ?? 0) > 0
+                      ? existingGround.paymentSettings?.advanceType === 'FIXED'
+                        ? `₹${existingGround.paymentSettings?.advanceValue ?? 0} Fixed (Instant UPI)`
+                        : `${existingGround.paymentSettings?.advanceValue ?? 0}% (Instant UPI)`
+                      : 'No Advance Required'}
+                  </span>
                 </div>
                 <div className="flex justify-between items-center pt-1">
                   <span className="text-slate-500">Custom QR Image:</span>
@@ -924,7 +1038,7 @@ export default function ProfilePage() {
               </span>
             ) : (
               <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                ● 85% Completed
+                ● {profileCompletion}% Completed
               </span>
             )}
           </div>
@@ -950,7 +1064,10 @@ export default function ProfilePage() {
 
         {/* Progress Bar */}
         <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
-          <div className="w-[85%] h-full bg-[#065f46] rounded-full" />
+          <div
+            className="h-full bg-[#065f46] rounded-full transition-all duration-300"
+            style={{ width: `${profileCompletion}%` }}
+          />
         </div>
       </div>
 
@@ -1172,11 +1289,15 @@ export default function ProfilePage() {
               </div>
               <div>
                 <div className="font-bold text-slate-900">My Teams</div>
-                <div className="text-[10px] text-slate-500">Surat Strikers, Varachha Blasters</div>
+                <div className="text-[10px] text-slate-500">
+                  {myTeams.length > 0 ? myTeams.map((t) => t.name).join(', ') : 'No teams created or joined yet'}
+                </div>
               </div>
             </div>
             <div className="flex items-center space-x-1">
-              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 text-[10px] font-bold">2 Teams</span>
+              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 text-[10px] font-bold">
+                {myTeams.length} {myTeams.length === 1 ? 'Team' : 'Teams'}
+              </span>
               <ChevronRight className="w-4 h-4 text-slate-400" />
             </div>
           </Link>
