@@ -24,6 +24,93 @@ export function formatSlotTimeRange(startTime: string, endTime: string): string 
   return `${formatTime12h(startTime)} - ${formatTime12h(endTime)}`;
 }
 
+export interface BookingSlotRange {
+  startTime: string;
+  endTime: string;
+}
+
+export function getBookingSlotRanges(booking: {
+  startTime?: string;
+  endTime?: string;
+  slots?: BookingSlotRange[] | null;
+}): BookingSlotRange[] {
+  if (Array.isArray(booking.slots) && booking.slots.length > 0) {
+    return booking.slots.filter((s) => s?.startTime && s?.endTime);
+  }
+  return booking.startTime && booking.endTime
+    ? [{ startTime: booking.startTime, endTime: booking.endTime }]
+    : [];
+}
+
+export function getBookingStartTime(booking: {
+  startTime?: string;
+  endTime?: string;
+  slots?: BookingSlotRange[] | null;
+}): string {
+  const ranges = getBookingSlotRanges(booking);
+  return ranges[0]?.startTime || '';
+}
+
+export function getBookingEndTime(booking: {
+  startTime?: string;
+  endTime?: string;
+  slots?: BookingSlotRange[] | null;
+}): string {
+  const ranges = getBookingSlotRanges(booking);
+  return ranges[ranges.length - 1]?.endTime || '';
+}
+
+export function timeRangesOverlap(
+  aStart: string,
+  aEnd: string,
+  bStart: string,
+  bEnd: string
+): boolean {
+  const toMin = (t: string) => {
+    const [h, m] = (t || '00:00').split(':').map(Number);
+    return (h || 0) * 60 + (m || 0);
+  };
+  let as = toMin(aStart);
+  let ae = toMin(aEnd);
+  let bs = toMin(bStart);
+  let be = toMin(bEnd);
+
+  if (ae <= as) ae += 24 * 60;
+  if (be <= bs) be += 24 * 60;
+
+  // Align early-morning (00:00 - 05:59) slots if the other range crosses midnight
+  if (ae > 24 * 60 && bs < 6 * 60) {
+    bs += 24 * 60;
+    be += 24 * 60;
+  }
+  if (be > 24 * 60 && as < 6 * 60) {
+    as += 24 * 60;
+    ae += 24 * 60;
+  }
+
+  return as < be && ae > bs;
+}
+
+export function bookingOverlapsRange(
+  booking: { startTime?: string; endTime?: string; slots?: BookingSlotRange[] | null },
+  startTime: string,
+  endTime: string
+): boolean {
+  return getBookingSlotRanges(booking).some((seg) =>
+    timeRangesOverlap(startTime, endTime, seg.startTime, seg.endTime)
+  );
+}
+
+export function formatBookingTimeRanges(booking: {
+  startTime?: string;
+  endTime?: string;
+  slots?: BookingSlotRange[] | null;
+}): string {
+  return getBookingSlotRanges(booking)
+    .map((seg) => formatSlotTimeRange(seg.startTime, seg.endTime))
+    .join(', ');
+}
+
 export function formatDateDisplay(dateStr: string): string {
   if (!dateStr) return '';
   try {
@@ -53,7 +140,7 @@ export function formatDateDisplay(dateStr: string): string {
 }
 
 export function getTodayDateString(offsetDays: number = 0): string {
-  const d = new Date();
+  const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
   if (offsetDays !== 0) {
     d.setDate(d.getDate() + offsetDays);
   }

@@ -21,7 +21,7 @@ import { BookingCheckoutModal } from '@/components/BookingCheckoutModal';
 import { HomeMatchmakingCarousel } from '@/components/HomeMatchmakingCarousel';
 import { Ground, Box } from '@/types';
 import { AMENITY_OPTIONS, normalizeAmenity } from '@/lib/constants';
-import { getGroundCurrentMinPrice } from '@/lib/slotPricing';
+import { getGroundCurrentMinPrice, getGroundCurrentMinPricing } from '@/lib/slotPricing';
 
 const TURF_TYPE_FILTERS = [
   { key: 'ALL', label: 'All Types', icon: '🏏' },
@@ -377,18 +377,14 @@ export default function HomePage() {
                     </div>
                   )}
                   
-                  {/* Rating Badge */}
-                  <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-white/95 backdrop-blur-md text-slate-900 font-black text-xs flex items-center space-x-1 shadow-md">
-                    <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
-                    {ground.totalReviews > 0 ? (
-                      <>
-                        <span>{ground.avgRating}</span>
-                        <span className="text-slate-400 font-normal">({ground.totalReviews})</span>
-                      </>
-                    ) : (
-                      <span>New</span>
-                    )}
-                  </div>
+                  {/* Rating Badge (only shown once ground has reviews) */}
+                  {ground.totalReviews > 0 && (
+                    <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-white/95 backdrop-blur-md text-slate-900 font-black text-xs flex items-center space-x-1 shadow-md">
+                      <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
+                      <span>{ground.avgRating}</span>
+                      <span className="text-slate-400 font-normal">({ground.totalReviews})</span>
+                    </div>
+                  )}
 
                   {/* Area & City Badge */}
                   <div className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md text-white font-bold text-xs shadow-md flex items-center space-x-1">
@@ -418,13 +414,26 @@ export default function HomePage() {
                         </p>
                       </div>
                       <div className="text-right flex-shrink-0">
-                        <div className="text-base font-black text-emerald-800">
-                          {getGroundCurrentMinPrice(ground) > 0 ? (
-                            <>₹{getGroundCurrentMinPrice(ground)}<span className="text-[10px] font-normal text-slate-400">/hr</span></>
-                          ) : (
-                            <span className="text-xs font-bold text-slate-500">Rates TBD</span>
-                          )}
-                        </div>
+                        {(() => {
+                          const currentPricing = getGroundCurrentMinPricing(ground);
+                          if (currentPricing.price <= 0) {
+                            return <span className="text-xs font-bold text-slate-500">Rates TBD</span>;
+                          }
+                          return (
+                            <>
+                              <div className="text-base font-black text-emerald-800">
+                                ₹{currentPricing.price}<span className="text-[10px] font-normal text-slate-400">/hr</span>
+                              </div>
+                              <span className="inline-block text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-100/80 text-emerald-800">
+                                {currentPricing.rateType === 'WEEKEND'
+                                  ? 'Now: Weekend'
+                                  : currentPricing.rateType === 'NIGHT'
+                                  ? 'Now: Night'
+                                  : 'Now: Day'}
+                              </span>
+                            </>
+                          );
+                        })()}
                       </div>
                     </div>
 

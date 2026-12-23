@@ -25,7 +25,7 @@ import {
   CalendarDays
 } from 'lucide-react';
 import { Booking } from '@/types';
-import { formatSlotTimeRange, formatDateDisplay, getTodayDateString } from '@/lib/dateUtils';
+import { formatSlotTimeRange, formatDateDisplay, getTodayDateString, formatBookingTimeRanges, getBookingStartTime, getBookingEndTime } from '@/lib/dateUtils';
 import { CancelBookingModal } from '@/components/CancelBookingModal';
 
 export default function MyBookingsPage() {
@@ -36,6 +36,10 @@ export default function MyBookingsPage() {
     if (!currentUser?.id && !currentUser?.phone) return [];
     const userPhoneDigits = (currentUser.phone || '').replace(/\D/g, '').slice(-10);
     return bookings.filter((b) => {
+      if (b.bookingSource === 'OFFLINE') {
+        const bPhoneDigits = (b.playerPhone || '').replace(/\D/g, '').slice(-10);
+        return Boolean(userPhoneDigits && bPhoneDigits && userPhoneDigits === bPhoneDigits);
+      }
       if (currentUser.id && b.playerId === currentUser.id) return true;
       const bPhoneDigits = (b.playerPhone || '').replace(/\D/g, '').slice(-10);
       return Boolean(userPhoneDigits && bPhoneDigits && userPhoneDigits === bPhoneDigits);
@@ -68,10 +72,38 @@ export default function MyBookingsPage() {
     return Array.from(areasSet).sort();
   }, [grounds, myBookings]);
 
-  // Tab counts
-  const upcomingCount = useMemo(() => myBookings.filter(b => b.status === 'CONFIRMED' || b.status === 'HELD').length, [myBookings]);
-  const completedCount = useMemo(() => myBookings.filter(b => b.status === 'COMPLETED').length, [myBookings]);
-  const cancelledCount = useMemo(() => myBookings.filter(b => b.status === 'CANCELLED').length, [myBookings]);
+  // Time-aware helper: true only after the booking's last slot endTime has passed
+  const isBookingTimeEnded = (b: Booking): boolean => {
+    const todayStr = getTodayDateString();
+    if (!b.date) return false;
+    if (b.date < todayStr) return true;
+    if (b.date > todayStr) return false;
+    const startStr = getBookingStartTime(b);
+    const endStr = getBookingEndTime(b);
+    if (!endStr) return false;
+    const [sh, sm] = (startStr || '00:00').split(':').map(Number);
+    const [eh, em] = endStr.split(':').map(Number);
+    const startMin = (sh || 0) * 60 + (sm || 0);
+    let endMin = (eh || 0) * 60 + (em || 0);
+    if (endMin <= startMin) endMin += 24 * 60;
+    const now = new Date();
+    const currentMin = now.getHours() * 60 + now.getMinutes();
+    return currentMin >= endMin;
+  };
+
+  // Tab counts (time-aware so paid-early matches stay in Upcoming until match ends)
+  const upcomingCount = useMemo(
+    () => myBookings.filter(b => (b.status === 'CONFIRMED' || b.status === 'HELD' || b.status === 'COMPLETED') && !isBookingTimeEnded(b)).length,
+    [myBookings]
+  );
+  const completedCount = useMemo(
+    () => myBookings.filter(b => (b.status === 'COMPLETED' || b.status === 'CONFIRMED') && isBookingTimeEnded(b)).length,
+    [myBookings]
+  );
+  const cancelledCount = useMemo(
+    () => myBookings.filter(b => b.status === 'CANCELLED' || b.status === 'NO_SHOW').length,
+    [myBookings]
+  );
 
   // Helper date matchers
   const isFilterActive = searchQuery.trim() !== '' || selectedArea !== 'ALL' || datePreset !== 'ALL_TIME';
@@ -105,9 +137,9 @@ export default function MyBookingsPage() {
   const currentList = useMemo(() => {
     // 1. Tab filter
     let list = myBookings.filter(b => {
-      if (tab === 'UPCOMING') return b.status === 'CONFIRMED' || b.status === 'HELD';
-      if (tab === 'COMPLETED') return b.status === 'COMPLETED';
-      if (tab === 'CANCELLED') return b.status === 'CANCELLED';
+      if (tab === 'UPCOMING') return (b.status === 'CONFIRMED' || b.status === 'HELD' || b.status === 'COMPLETED') && !isBookingTimeEnded(b);
+      if (tab === 'COMPLETED') return (b.status === 'COMPLETED' || b.status === 'CONFIRMED') && isBookingTimeEnded(b);
+      if (tab === 'CANCELLED') return b.status === 'CANCELLED' || b.status === 'NO_SHOW';
       return true;
     });
 
@@ -193,7 +225,7 @@ export default function MyBookingsPage() {
   }, [tab, myBookings, selectedArea, datePreset, customFromDate, customToDate, searchQuery]);
 
   const handleShareBooking = (b: Booking) => {
-    const text = `🏏 Match Scheduled!\nVenue: ${b.groundName} (${b.boxName})\nDate: ${formatDateDisplay(b.date)}\nTime: ${formatSlotTimeRange(b.startTime, b.endTime)}\nAddress: ${b.groundAddress || b.groundArea}, Surat\nBooked via BoxKhel`;
+    const text = `🏏 Match Scheduled!\nVenue: ${b.groundName} (${b.boxName})\nDate: ${formatDateDisplay(b.date)}\nTime: ${formatBookingTimeRanges(b)}\nAddress: ${b.groundAddress || b.groundArea}, Surat\nBooked via BoxKhel`;
     if (navigator.share) {
       navigator.share({ title: `Match at ${b.groundName}`, text }).catch(() => {});
     } else {
@@ -518,9 +550,15 @@ export default function MyBookingsPage() {
             const mapsUrl = ground?.mapUrl
               ? ground.mapUrl
               : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([b.groundName, b.groundArea, ground?.city].filter(Boolean).join(' '))}`;
-            const isConfirmed = b.status === 'CONFIRMED' || b.status === 'HELD';
-            const isCompleted = b.status === 'COMPLETED';
-            const isCancelled = b.status === 'CANCELLED';
+            const isCancelled = b.status === 'CANCELLED' || b.status === 'NO_SHOW';
+            const timeEnded = isBookingTimeEnded(b);
+            const isUpcomingActive = !isCancelled && !timeEnded;
+            const isCompleted = !isCancelled && timeEnded;
+            const rawAddress = (b.groundAddress || b.groundArea || '').trim();
+            const displayAddress = /surat\.?$/i.test(rawAddress) ? rawAddress : `${rawAddress}, Surat`;
+            const settledVenueBalance = b.balanceAmount === 0 && b.totalAmount > b.advanceAmount
+              ? b.totalAmount - b.advanceAmount
+              : 0;
 
             return (
               <div 
@@ -529,28 +567,28 @@ export default function MyBookingsPage() {
               >
                 {/* Top Status Header */}
                 <div className={`p-3.5 text-white flex items-center justify-between ${
-                  isConfirmed ? 'bg-[#065f46]' : isCompleted ? 'bg-slate-800' : 'bg-rose-800'
+                  isUpcomingActive ? 'bg-[#065f46]' : isCompleted ? 'bg-slate-800' : 'bg-rose-800'
                 }`}>
                   <div className="flex items-center space-x-2">
-                    {isConfirmed && <span className="w-2 h-2 rounded-full bg-[#ff6813] animate-ping" />}
+                    {isUpcomingActive && <span className="w-2 h-2 rounded-full bg-[#ff6813] animate-ping" />}
                     <span className="text-[11px] font-black uppercase tracking-wider">
-                      {isConfirmed ? 'UPCOMING MATCH' : isCompleted ? 'COMPLETED MATCH' : 'CANCELLED MATCH'}
+                      {isUpcomingActive ? 'UPCOMING MATCH' : isCompleted ? 'COMPLETED MATCH' : b.status === 'NO_SHOW' ? 'NO SHOW' : 'CANCELLED MATCH'}
                     </span>
                     <span className="text-[10px] font-mono text-emerald-200 opacity-80">
                       • #{b.id}
                     </span>
                   </div>
                   <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold flex items-center space-x-1 border ${
-                    isConfirmed 
+                    isUpcomingActive 
                       ? 'bg-emerald-800 text-emerald-200 border-emerald-600/50' 
                       : isCompleted
                       ? 'bg-slate-700 text-slate-200 border-slate-600'
                       : 'bg-rose-900 text-rose-200 border-rose-700'
                   }`}>
-                    {isConfirmed && <CheckCircle2 className="w-3 h-3" />}
+                    {isUpcomingActive && <CheckCircle2 className="w-3 h-3" />}
                     {isCompleted && <CheckCircle2 className="w-3 h-3" />}
                     {isCancelled && <XCircle className="w-3 h-3" />}
-                    <span>{b.status}</span>
+                    <span>{isUpcomingActive && b.balanceAmount === 0 ? 'PAID IN FULL' : b.status}</span>
                   </span>
                 </div>
 
@@ -585,11 +623,11 @@ export default function MyBookingsPage() {
                       </div>
                       <div className="flex items-center space-x-1 text-xs text-slate-700 font-bold mt-1">
                         <Clock className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
-                        <span>{formatDateDisplay(b.date)} • {formatSlotTimeRange(b.startTime, b.endTime)}</span>
+                        <span>{formatDateDisplay(b.date)} • {formatBookingTimeRanges(b)}</span>
                       </div>
                       <div className="flex items-center space-x-1 text-[11px] text-slate-500 mt-0.5 truncate">
                         <MapPin className="w-3 h-3 text-slate-400 flex-shrink-0" />
-                        <span className="truncate">{b.groundAddress || b.groundArea}, Surat</span>
+                        <span className="truncate">{displayAddress}</span>
                       </div>
                     </div>
                   </div>
@@ -607,12 +645,23 @@ export default function MyBookingsPage() {
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between text-xs pt-1.5 border-t border-emerald-100/80">
-                      <span className="text-slate-500 font-medium">Balance Due at Venue</span>
-                      <span className="text-slate-900 font-black text-sm">
-                        ₹{b.balanceAmount}
-                      </span>
-                    </div>
+                    {settledVenueBalance > 0 ? (
+                      <div className="flex items-center justify-between text-xs pt-1.5 border-t border-emerald-100/80">
+                        <span className="text-emerald-800 font-medium">
+                          Balance Paid at Venue ({b.paymentMode || 'Cash/UPI'})
+                        </span>
+                        <span className="text-emerald-700 font-black text-xs">
+                          ₹{settledVenueBalance} Paid ✓
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between text-xs pt-1.5 border-t border-emerald-100/80">
+                        <span className="text-slate-500 font-medium">Balance Due at Venue</span>
+                        <span className="text-slate-900 font-black text-sm">
+                          ₹{b.balanceAmount}
+                        </span>
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-between text-[10.5px] text-slate-400 pt-0.5">
                       <span>Total Booking Value:</span>
@@ -620,8 +669,8 @@ export default function MyBookingsPage() {
                     </div>
                   </div>
 
-                  {/* Action Buttons for Confirmed/Upcoming Match */}
-                  {isConfirmed && (
+                  {/* Action Buttons for Upcoming/Live Match */}
+                  {isUpcomingActive && (
                     <div className="grid grid-cols-3 gap-2 pt-1">
                       <a
                         href={mapsUrl}
@@ -661,7 +710,7 @@ export default function MyBookingsPage() {
 
                   {/* Re-book / Cancel Footer */}
                   <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-xs">
-                    {isConfirmed && (
+                    {isUpcomingActive && b.status === 'CONFIRMED' && b.bookingSource !== 'OFFLINE' && (
                       <button
                         type="button"
                         onClick={() => handleCancelClick(b)}

@@ -98,10 +98,34 @@ export const getCurrentBoxPrice = (box: Box | undefined, now: Date = new Date())
 };
 
 /**
+ * Returns the lowest active hourly price and its active rateType across all boxes in a ground at the given date/time.
+ */
+export const getGroundCurrentMinPricing = (
+  ground: Ground | undefined,
+  now: Date = new Date()
+): SlotPricingResult => {
+  const activeBoxes = (ground?.boxes || []).filter((b) => b.isActive !== false);
+  if (activeBoxes.length === 0) return { price: 0, rateType: 'BASE' };
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const time24 = `${hh}:${mm}`;
+  const dayOfWeek = now.getDay();
+
+  return activeBoxes.reduce<SlotPricingResult>(
+    (best, box) => {
+      const res = getSlotPriceForBox(box, dayOfWeek, time24);
+      if (best.price === 0 || (res.price > 0 && res.price < best.price)) {
+        return res;
+      }
+      return best;
+    },
+    { price: 0, rateType: 'BASE' }
+  );
+};
+
+/**
  * Returns the lowest active hourly price across all boxes in a ground at the given date/time.
  */
 export const getGroundCurrentMinPrice = (ground: Ground | undefined, now: Date = new Date()): number => {
-  const activeBoxes = (ground?.boxes || []).filter((b) => b.isActive !== false);
-  if (activeBoxes.length === 0) return 0;
-  return Math.min(...activeBoxes.map((b) => getCurrentBoxPrice(b, now)));
+  return getGroundCurrentMinPricing(ground, now).price;
 };

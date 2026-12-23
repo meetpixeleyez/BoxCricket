@@ -20,7 +20,7 @@ import { SlotPickerModal } from '@/components/SlotPickerModal';
 import { BookingCheckoutModal } from '@/components/BookingCheckoutModal';
 import { Box, TurfType } from '@/types';
 import { normalizeAmenity } from '@/lib/constants';
-import { getCurrentBoxPrice, getGroundCurrentMinPrice } from '@/lib/slotPricing';
+import { getCurrentBoxPrice, getGroundCurrentMinPrice, getSlotPriceForBox } from '@/lib/slotPricing';
 
 // Map registered amenities to visual icons with intelligent fallbacks
 const AMENITY_ICON_MAP: Record<string, string> = {
@@ -271,18 +271,14 @@ export default function GroundDetailPage() {
           <span>Open for Play</span>
         </div>
 
-        {/* Rating Badge */}
-        <div className="absolute top-4 right-4 z-20 px-3 py-1 rounded-full bg-white/95 backdrop-blur-md text-slate-900 font-extrabold text-xs flex items-center space-x-1 shadow-md">
-          <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
-          {ground.totalReviews > 0 ? (
-            <>
-              <span>{ground.avgRating}</span>
-              <span className="text-slate-400 font-normal">({ground.totalReviews})</span>
-            </>
-          ) : (
-            <span>New</span>
-          )}
-        </div>
+        {/* Rating Badge (only shown once ground has reviews) */}
+        {ground.totalReviews > 0 && (
+          <div className="absolute top-4 right-4 z-20 px-3 py-1 rounded-full bg-white/95 backdrop-blur-md text-slate-900 font-extrabold text-xs flex items-center space-x-1 shadow-md">
+            <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
+            <span>{ground.avgRating}</span>
+            <span className="text-slate-400 font-normal">({ground.totalReviews})</span>
+          </div>
+        )}
 
         {/* Location Tag */}
         <div className="absolute bottom-4 left-4 z-20 px-3 py-1 rounded-full bg-black/70 backdrop-blur-md text-white font-bold text-xs flex items-center space-x-1">
@@ -380,16 +376,22 @@ export default function GroundDetailPage() {
 
         {/* 4. Available Pitches Grouped by Turf Type */}
         <div className="space-y-3.5">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center space-x-2">
               <div className="w-1.5 h-4 bg-emerald-600 rounded-full" />
               <div>
-                <h3 className="text-sm font-black text-slate-900">Available Pitches & Turf Types</h3>
+                <h3 className="text-sm font-black text-slate-900">Available Pitches &amp; Turf Types</h3>
                 <p className="text-[10px] text-slate-400">
                   {ground.boxes.length} {ground.boxes.length === 1 ? 'Pitch on site' : 'Pitches on site'} across {groupedBoxes.length} {groupedBoxes.length === 1 ? 'Turf Type' : 'Turf Types'}
                 </p>
               </div>
             </div>
+
+            {activeBoxes[0]?.schedules?.[0]?.openTime && activeBoxes[0]?.schedules?.[0]?.closeTime && (
+              <span className="px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold">
+                ⏰ Open Daily: {formatTimeAMPM(activeBoxes[0].schedules[0].openTime)} – {formatTimeAMPM(activeBoxes[0].schedules[0].closeTime)}
+              </span>
+            )}
           </div>
 
           {/* Grouped Turf Types List */}
@@ -421,7 +423,27 @@ export default function GroundDetailPage() {
 
                 {/* Individual Pitches in this category */}
                 <div className="space-y-2.5">
-                  {group.boxes.map((box, boxIdx) => (
+                  {group.boxes.map((box, boxIdx) => {
+                    const weekdaySchedule =
+                      box.schedules?.find((s) => s.dayOfWeek >= 1 && s.dayOfWeek <= 5) ||
+                      box.schedules?.[0];
+                    const weekendSchedule =
+                      box.schedules?.find((s) => s.dayOfWeek === 0 || s.dayOfWeek === 6) ||
+                      box.schedules?.[0];
+                    const now = new Date();
+                    const nowHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                    const currentPricing = getSlotPriceForBox(box, now.getDay(), nowHHMM);
+                    const dayRate = weekdaySchedule?.dayRate ?? weekdaySchedule?.pricePerHour ?? box.basePrice;
+                    const nightRate = weekdaySchedule?.nightRate ?? box.basePrice;
+                    const weekendRate = weekendSchedule?.weekendRate ?? weekendSchedule?.pricePerHour ?? box.basePrice;
+                    const dayStart = weekdaySchedule?.dayStartTime || '06:00';
+                    const dayEnd = weekdaySchedule?.dayEndTime || '18:00';
+                    const nightStart = weekdaySchedule?.nightStartTime || '18:00';
+                    const nightEnd = weekdaySchedule?.nightEndTime || weekdaySchedule?.closeTime || '02:00';
+                    const weekendStart = weekendSchedule?.weekendStartTime || weekendSchedule?.openTime || '06:00';
+                    const weekendEnd = weekendSchedule?.weekendEndTime || weekendSchedule?.closeTime || '02:00';
+
+                    return (
                     <div
                       key={box.id}
                       className="p-3.5 rounded-2xl bg-slate-50/70 hover:bg-slate-50 border border-slate-200/80 transition-all space-y-2.5"
@@ -442,20 +464,68 @@ export default function GroundDetailPage() {
                             </div>
                             <div className="flex items-center gap-2 text-[10px] text-slate-500 font-medium mt-0.5">
                               <span>👥 Ideal {box.maxPlayers / 2}v{box.maxPlayers / 2} ({box.maxPlayers} Players)</span>
-                              {box.schedules?.[0]?.openTime && box.schedules?.[0]?.closeTime && (
-                                <>
-                                  <span>•</span>
-                                  <span>⏰ {formatTimeAMPM(box.schedules[0].openTime)} - {formatTimeAMPM(box.schedules[0].closeTime)}</span>
-                                </>
-                              )}
+                              <span>•</span>
+                              <span>1 hr slots</span>
                             </div>
                           </div>
                         </div>
 
                         <div className="text-right flex-shrink-0">
                           <div className="text-sm font-black text-emerald-800">
-                            ₹{getCurrentBoxPrice(box)}<span className="text-[9px] font-normal text-slate-400">/hr</span>
+                            ₹{currentPricing.price || getCurrentBoxPrice(box)}<span className="text-[9px] font-normal text-slate-400">/hr</span>
                           </div>
+                          <span className="inline-block text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-100/80 text-emerald-800">
+                            {currentPricing.rateType === 'WEEKEND'
+                              ? 'Now: Weekend'
+                              : currentPricing.rateType === 'NIGHT'
+                              ? 'Now: Night'
+                              : 'Now: Day'}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Session-wise Pricing Intervals */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 pt-1">
+                        <div className={`px-2.5 py-1.5 rounded-xl border text-[10px] flex sm:flex-col items-center sm:items-start justify-between ${
+                          currentPricing.rateType === 'DAY'
+                            ? 'bg-amber-50/80 border-amber-300 text-slate-900'
+                            : 'bg-white border-slate-200/80 text-slate-600'
+                        }`}>
+                          <div>
+                            <span className="font-bold text-slate-800">☀️ Day</span>
+                            <span className="text-slate-400 ml-1 sm:ml-0 sm:block text-[9px]">
+                              {formatTimeAMPM(dayStart)} – {formatTimeAMPM(dayEnd)}
+                            </span>
+                          </div>
+                          <span className="font-black text-emerald-800 text-[11px]">₹{dayRate}/hr</span>
+                        </div>
+
+                        <div className={`px-2.5 py-1.5 rounded-xl border text-[10px] flex sm:flex-col items-center sm:items-start justify-between ${
+                          currentPricing.rateType === 'NIGHT'
+                            ? 'bg-orange-50/90 border-orange-300 text-slate-900'
+                            : 'bg-white border-slate-200/80 text-slate-600'
+                        }`}>
+                          <div>
+                            <span className="font-bold text-slate-800">⚡ Night</span>
+                            <span className="text-slate-400 ml-1 sm:ml-0 sm:block text-[9px]">
+                              {formatTimeAMPM(nightStart)} – {formatTimeAMPM(nightEnd)}
+                            </span>
+                          </div>
+                          <span className="font-black text-[#ff6813] text-[11px]">₹{nightRate}/hr</span>
+                        </div>
+
+                        <div className={`px-2.5 py-1.5 rounded-xl border text-[10px] flex sm:flex-col items-center sm:items-start justify-between ${
+                          currentPricing.rateType === 'WEEKEND'
+                            ? 'bg-blue-50/90 border-blue-300 text-slate-900'
+                            : 'bg-white border-slate-200/80 text-slate-600'
+                        }`}>
+                          <div>
+                            <span className="font-bold text-slate-800">📅 Weekend</span>
+                            <span className="text-slate-400 ml-1 sm:ml-0 sm:block text-[9px]">
+                              Sat–Sun • {formatTimeAMPM(weekendStart)} – {formatTimeAMPM(weekendEnd)}
+                            </span>
+                          </div>
+                          <span className="font-black text-blue-800 text-[11px]">₹{weekendRate}/hr</span>
                         </div>
                       </div>
 
@@ -470,7 +540,8 @@ export default function GroundDetailPage() {
                         <ChevronRight className="w-3.5 h-3.5 ml-0.5" />
                       </button>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
               </div>

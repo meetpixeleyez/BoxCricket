@@ -62,6 +62,7 @@ import {
 } from '@/types';
 import { normalizeAmenity, SURAT_AREAS } from '@/lib/constants';
 import { translations, Language } from '@/lib/translations';
+import { getBookingStartTime, getBookingEndTime, formatBookingTimeRanges } from '@/lib/dateUtils';
 
 const EMPTY_GUEST_USER: User = {
   id: '',
@@ -125,8 +126,9 @@ interface AppContextType {
     groundPhone: string;
     groundAddress: string;
     date: string;
-    startTime: string;
-    endTime: string;
+    startTime?: string;
+    endTime?: string;
+    slots?: Array<{ startTime: string; endTime: string }>;
     totalAmount: number;
     advanceAmount: number;
     balanceAmount: number;
@@ -145,6 +147,7 @@ interface AppContextType {
     date: string;
     startTime: string;
     endTime: string;
+    segments?: Array<{ startTime: string; endTime: string }>;
     totalAmount: number;
     advanceAmount: number;
     balanceAmount: number;
@@ -152,11 +155,13 @@ interface AppContextType {
     playerPhone: string;
     paymentMode?: 'CASH' | 'UPI';
     notes?: string;
-  }) => Booking;
-  markBalancePaid: (bookingId: string) => void;
-  cancelBooking: (bookingId: string, reason: string) => { refundAmount: number; refundPercent: number };
+  }) => Promise<{ success: boolean; booking?: Booking; message?: string }>;
+  markBalancePaid: (bookingId: string, paymentMode?: 'CASH' | 'UPI') => void;
+  cancelBooking: (bookingId: string, reason: string, options?: { isOwnerAction?: boolean }) => { refundAmount: number; refundPercent: number };
   verifyAdvancePayment: (bookingId: string, received: boolean) => void;
-  markBookingCompleted: (bookingId: string) => void;
+  markBookingCompleted: (bookingId: string, options?: { collectBalance?: boolean; paymentMode?: 'CASH' | 'UPI' }) => void;
+  markBookingRefunded: (bookingId: string) => void;
+  refreshBookings: () => Promise<void>;
   
   // Offline Blocks & Locks
   offlineBlocks: OfflineBlock[];
@@ -168,8 +173,9 @@ interface AppContextType {
     date: string;
     startTime: string;
     endTime: string;
+    segments?: Array<{ startTime: string; endTime: string }>;
     reason: string;
-  }) => void;
+  }) => Promise<{ success: boolean; message?: string }>;
   unlockSlot: (identifier: string) => void;
 
   availabilityPosts: AvailabilityPost[];
@@ -468,29 +474,46 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setLedger(computedLedger);
   }, [bookings, grounds]);
 
-  // Auto-complete bookings and sync past slots automatically when end time passes
+  const autoCompletedIdsRef = React.useRef<Set<string>>(new Set());
+
+  // Auto-complete bookings and sync past slots automatically when end time passes (IST)
   useEffect(() => {
     const autoSyncSlotLifecycles = () => {
-      const now = new Date();
+      const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
       const y = now.getFullYear();
       const m = String(now.getMonth() + 1).padStart(2, '0');
       const d = String(now.getDate()).padStart(2, '0');
       const todayStr = `${y}-${m}-${d}`;
       const currentMinutes = now.getHours() * 60 + now.getMinutes();
 
+      const toPersistIds: string[] = [];
+
       setBookings(prev => {
         let hasChanges = false;
         const updated = prev.map(b => {
-          if (b.status === 'CONFIRMED') {
-            const [eh, em] = b.endTime.split(':').map(Number);
+          if (b.status === 'CONFIRMED' && (b.balanceAmount || 0) <= 0) {
+            const startTimeStr = getBookingStartTime(b);
+            const endTimeStr = getBookingEndTime(b);
+            if (!endTimeStr) return b;
+            const [sh, sm] = (startTimeStr || '00:00').split(':').map(Number);
+            const [eh, em] = endTimeStr.split(':').map(Number);
+            const startMinutes = (sh || 0) * 60 + (sm || 0);
             let endMinutes = (eh || 0) * 60 + (em || 0);
-            if (eh === 0 || b.endTime === '00:00' || b.endTime === '01:00' || b.endTime === '02:00') {
-              endMinutes = (eh + 24) * 60 + (em || 0);
+            if (endMinutes <= startMinutes) {
+              endMinutes += 24 * 60;
             }
 
             const isFinished = b.date < todayStr || (b.date === todayStr && endMinutes <= currentMinutes);
             if (isFinished) {
               hasChanges = true;
+              const canPersist =
+                isAuthenticated &&
+                (currentUser.role === 'ADMIN' ||
+                  grounds.some(g => g.id === b.groundId && g.ownerId === currentUser.id));
+              if (canPersist && !autoCompletedIdsRef.current.has(b.id)) {
+                autoCompletedIdsRef.current.add(b.id);
+                toPersistIds.push(b.id);
+              }
               return { ...b, status: 'COMPLETED' as const };
             }
           }
@@ -498,12 +521,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         });
         return hasChanges ? updated : prev;
       });
+
+      toPersistIds.forEach((id) => {
+        fetch(`/api/bookings/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'MARK_COMPLETED' }),
+        }).catch(() => {
+          autoCompletedIdsRef.current.delete(id);
+        });
+      });
     };
 
     autoSyncSlotLifecycles();
     const interval = setInterval(autoSyncSlotLifecycles, 30000); // sync every 30s
     return () => clearInterval(interval);
-  }, []);
+  }, [isAuthenticated, currentUser.role, currentUser.id, grounds]);
 
   const switchRole = async (role: UserRole): Promise<boolean> => {
     try {
@@ -646,6 +679,31 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
+  const refreshBookings = async () => {
+    try {
+      const [bRes, blRes] = await Promise.all([
+        fetch('/api/bookings', { cache: 'no-store' }),
+        fetch('/api/blocks', { cache: 'no-store' }),
+      ]);
+      const [bData, blData] = await Promise.all([bRes.json(), blRes.json()]);
+      if (bData?.success && Array.isArray(bData.bookings)) {
+        setBookings(bData.bookings);
+      }
+      if (blData?.success && Array.isArray(blData.blocks)) {
+        setOfflineBlocks(blData.blocks);
+      }
+    } catch {}
+  };
+
+  // Auto-refresh bookings every 20s for owners so new online bookings & holds stay in sync
+  useEffect(() => {
+    if (!isAuthenticated || currentUser.role !== 'OWNER') return;
+    const interval = setInterval(() => {
+      refreshBookings();
+    }, 20000);
+    return () => clearInterval(interval);
+  }, [isAuthenticated, currentUser.role]);
+
   // Booking Operations
   const createBooking = (bookingData: {
     id?: string;
@@ -657,8 +715,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     groundPhone: string;
     groundAddress: string;
     date: string;
-    startTime: string;
-    endTime: string;
+    startTime?: string;
+    endTime?: string;
+    slots?: Array<{ startTime: string; endTime: string }>;
     totalAmount: number;
     advanceAmount: number;
     balanceAmount: number;
@@ -667,14 +726,34 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     refundPolicySnapshot: RefundTier[];
   }): Booking => {
     const id = bookingData.id || `BK-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const resolvedSlots =
+      Array.isArray(bookingData.slots) && bookingData.slots.length > 0
+        ? bookingData.slots
+        : bookingData.startTime && bookingData.endTime
+        ? [{ startTime: bookingData.startTime, endTime: bookingData.endTime }]
+        : [];
     const newBooking: Booking = {
-      ...bookingData,
       id,
+      boxId: bookingData.boxId,
+      boxName: bookingData.boxName,
+      groundId: bookingData.groundId,
+      groundName: bookingData.groundName,
+      groundArea: bookingData.groundArea,
+      groundPhone: bookingData.groundPhone,
+      groundAddress: bookingData.groundAddress,
+      date: bookingData.date,
+      slots: resolvedSlots,
+      totalAmount: bookingData.totalAmount,
+      advanceAmount: bookingData.advanceAmount,
+      balanceAmount: bookingData.balanceAmount,
+      paymentStatus: bookingData.paymentStatus,
+      utr: bookingData.utr,
+      refundPolicySnapshot: bookingData.refundPolicySnapshot,
       playerId: currentUser.id,
       playerName: currentUser.name,
       playerPhone: currentUser.phone,
       status: 'CONFIRMED',
-      advanceVerified: bookingData.advanceAmount > 0,
+      advanceVerified: false,
       createdAt: new Date().toISOString()
     };
 
@@ -686,7 +765,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         id: `notif_${Date.now()}_owner`,
         userId: ground.ownerId,
         title: `New Confirmed Booking: ${bookingData.boxName}`,
-        message: `${currentUser.name} (${currentUser.phone}) booked slot ${bookingData.date} ${bookingData.startTime}-${bookingData.endTime}. Total: ₹${bookingData.totalAmount}`,
+        message: `${currentUser.name} (${currentUser.phone}) booked slot ${bookingData.date} ${formatBookingTimeRanges(newBooking)}. Total: ₹${bookingData.totalAmount}`,
         type: 'BOOKING',
         read: false,
         createdAt: new Date().toISOString()
@@ -697,21 +776,81 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return newBooking;
   };
 
-  const cancelBooking = (bookingId: string, reason: string): { refundAmount: number; refundPercent: number } => {
+  const syncBookingPatch = (bookingId: string, body: Record<string, unknown>) => {
+    fetch(`/api/bookings/${encodeURIComponent(bookingId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+      .then((res) => {
+        if (!res.ok) refreshBookings();
+      })
+      .catch((err) => {
+        console.error('Failed to persist booking update:', err);
+        refreshBookings();
+      });
+  };
+
+  const removeWalkInBlocksForBooking = (booking: Booking) => {
+    if (booking.bookingSource !== 'OFFLINE') return;
+    const segs = Array.isArray(booking.slots) ? booking.slots : [];
+    setOfflineBlocks(prev =>
+      prev.filter(ob => {
+        const matchesSlot = segs.some(s => s.startTime === ob.startTime && s.endTime === ob.endTime);
+        return !(
+          ob.boxId === booking.boxId &&
+          ob.date === booking.date &&
+          matchesSlot &&
+          (ob.reason || '').startsWith('Offline Walk-in:')
+        );
+      })
+    );
+  };
+
+  const cancelBooking = (
+    bookingId: string,
+    reason: string,
+    options?: { isOwnerAction?: boolean }
+  ): { refundAmount: number; refundPercent: number } => {
     const booking = bookings.find(b => b.id === bookingId);
     if (!booking) return { refundAmount: 0, refundPercent: 0 };
 
-    const matchDateTime = new Date(`${booking.date}T${booking.startTime}:00`);
-    const now = new Date();
-    const diffHours = (matchDateTime.getTime() - now.getTime()) / (1000 * 60 * 60);
+    const normalizedReason = (reason || '').trim();
+    const isNoShow = Boolean(options?.isOwnerAction) && normalizedReason.toLowerCase().includes('did not show up');
+
+    if (isNoShow) {
+      setBookings(prev => prev.map(b => (
+        b.id === bookingId
+          ? { ...b, status: 'NO_SHOW', cancellationReason: normalizedReason, refundAmount: 0 }
+          : b
+      )));
+      removeWalkInBlocksForBooking(booking);
+      syncBookingPatch(bookingId, { action: 'MARK_NO_SHOW', reason: normalizedReason });
+      addAuditLog('BOOKING_NO_SHOW', 'BOOKING', bookingId, 'Marked as No Show by owner.');
+      return { refundAmount: 0, refundPercent: 0 };
+    }
+
+    const isOwnerFaultCancel =
+      Boolean(options?.isOwnerAction) &&
+      (normalizedReason.toLowerCase().includes('maintenance') ||
+        normalizedReason.toLowerCase().includes('weather') ||
+        normalizedReason.toLowerCase().includes('double booking'));
 
     let refundPercent = 0;
-    const sortedTiers = [...(booking.refundPolicySnapshot || [])].sort((a, b) => b.hoursBefore - a.hoursBefore);
+    if (isOwnerFaultCancel) {
+      refundPercent = 100;
+    } else {
+      const startTimeStr = getBookingStartTime(booking) || '00:00';
+      const matchDateTime = new Date(`${booking.date}T${startTimeStr}:00`);
+      const now = new Date();
+      const diffHours = (matchDateTime.getTime() - now.getTime()) / (1000 * 60 * 60);
 
-    for (const tier of sortedTiers) {
-      if (diffHours >= tier.hoursBefore) {
-        refundPercent = tier.refundPercent;
-        break;
+      const sortedTiers = [...(booking.refundPolicySnapshot || [])].sort((a, b) => b.hoursBefore - a.hoursBefore);
+      for (const tier of sortedTiers) {
+        if (diffHours >= tier.hoursBefore) {
+          refundPercent = tier.refundPercent;
+          break;
+        }
       }
     }
 
@@ -723,18 +862,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           ...b,
           status: 'CANCELLED',
           paymentStatus: refundAmount > 0 ? 'REFUND_DUE' : b.paymentStatus,
-          cancellationReason: reason,
+          cancellationReason: normalizedReason,
           refundAmount: refundAmount
         };
       }
       return b;
     }));
 
-    fetch(`/api/bookings/${encodeURIComponent(bookingId)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'CANCEL', reason }),
-    }).catch((err) => console.error('Failed to persist cancellation:', err));
+    removeWalkInBlocksForBooking(booking);
+    syncBookingPatch(bookingId, { action: 'CANCEL', reason: normalizedReason, fullRefund: isOwnerFaultCancel });
 
     addAuditLog('BOOKING_CANCELLED', 'BOOKING', bookingId, `Cancelled. Refund calculated: ₹${refundAmount} (${refundPercent}%)`);
     return { refundAmount, refundPercent };
@@ -744,36 +880,67 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setBookings(prev => prev.map(b => {
       if (b.id === bookingId) {
         if (received) {
-          return { ...b, advanceVerified: true, paymentStatus: 'ADVANCE_PAID' };
+          return {
+            ...b,
+            advanceVerified: true,
+            paymentStatus: b.balanceAmount <= 0 ? 'FULLY_PAID' : 'ADVANCE_PAID',
+          };
         } else {
-          return { ...b, status: 'CANCELLED', cancellationReason: 'Owner flagged advance payment as NOT received in bank' };
+          return {
+            ...b,
+            status: 'CANCELLED',
+            advanceVerified: false,
+            refundAmount: 0,
+            cancellationReason: 'Owner flagged advance payment as NOT received in bank',
+          };
         }
       }
       return b;
     }));
 
-    fetch(`/api/bookings/${encodeURIComponent(bookingId)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'VERIFY_ADVANCE', received }),
-    }).catch((err) => console.error('Failed to persist advance verification:', err));
+    syncBookingPatch(bookingId, { action: 'VERIFY_ADVANCE', received });
   };
 
-  const markBookingCompleted = (bookingId: string) => {
+  const markBookingCompleted = (
+    bookingId: string,
+    options?: { collectBalance?: boolean; paymentMode?: 'CASH' | 'UPI' }
+  ) => {
     const booking = bookings.find(b => b.id === bookingId);
     if (!booking) return;
+    if (booking.balanceAmount > 0 && !options?.collectBalance) return;
 
-    setBookings(prev => prev.map(b => b.id === bookingId ? { ...b, status: 'COMPLETED', paymentStatus: 'FULLY_PAID', balanceAmount: 0 } : b));
+    setBookings(prev => prev.map(b =>
+      b.id === bookingId
+        ? {
+            ...b,
+            status: 'COMPLETED',
+            paymentStatus: 'FULLY_PAID',
+            balanceAmount: 0,
+            advanceVerified: b.advanceAmount > 0 ? true : b.advanceVerified,
+            ...(b.balanceAmount > 0 && options?.paymentMode ? { paymentMode: options.paymentMode } : {}),
+          }
+        : b
+    ));
 
-    fetch(`/api/bookings/${encodeURIComponent(bookingId)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'MARK_COMPLETED' }),
-    }).catch((err) => console.error('Failed to persist completion:', err));
+    syncBookingPatch(bookingId, {
+      action: 'MARK_COMPLETED',
+      collectBalance: Boolean(options?.collectBalance),
+      paymentMode: options?.paymentMode,
+    });
+  };
+
+  const markBookingRefunded = (bookingId: string) => {
+    setBookings(prev => prev.map(b =>
+      b.id === bookingId && b.paymentStatus === 'REFUND_DUE'
+        ? { ...b, paymentStatus: 'REFUNDED' }
+        : b
+    ));
+
+    syncBookingPatch(bookingId, { action: 'MARK_REFUNDED' });
   };
 
   // Offline Bookings & Balance Collection
-  const createOfflineBooking = (bookingData: {
+  const createOfflineBooking = async (bookingData: {
     boxId: string;
     boxName: string;
     groundId: string;
@@ -784,6 +951,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     date: string;
     startTime: string;
     endTime: string;
+    segments?: Array<{ startTime: string; endTime: string }>;
     totalAmount: number;
     advanceAmount: number;
     balanceAmount: number;
@@ -791,92 +959,92 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     playerPhone: string;
     paymentMode?: 'CASH' | 'UPI';
     notes?: string;
-  }): Booking => {
-    const tempId = `BK-OFF-${Date.now().toString().slice(-6)}`;
-    const tempBlockId = `block_${tempId}`;
-    const newBooking: Booking = {
-      id: tempId,
-      boxId: bookingData.boxId,
-      boxName: bookingData.boxName,
-      groundId: bookingData.groundId,
-      groundName: bookingData.groundName,
-      groundArea: bookingData.groundArea,
-      groundPhone: bookingData.groundPhone,
-      groundAddress: bookingData.groundAddress,
-      playerId: currentUser.id,
-      playerName: bookingData.playerName,
-      playerPhone: bookingData.playerPhone,
-      date: bookingData.date,
-      startTime: bookingData.startTime,
-      endTime: bookingData.endTime,
-      totalAmount: bookingData.totalAmount,
-      advanceAmount: bookingData.advanceAmount,
-      balanceAmount: bookingData.balanceAmount,
-      paymentStatus: bookingData.balanceAmount <= 0 ? 'FULLY_PAID' : (bookingData.advanceAmount > 0 ? 'ADVANCE_PAID' : 'UNPAID'),
-      status: 'CONFIRMED',
-      refundPolicySnapshot: [],
-      utr: bookingData.paymentMode === 'UPI' ? 'UPI-OFFLINE-COLLECT' : 'CASH-AT-TURF',
-      advanceVerified: true,
-      bookingSource: 'OFFLINE',
-      paymentMode: bookingData.paymentMode || 'CASH',
-      notes: bookingData.notes,
-      createdAt: new Date().toISOString()
-    };
+  }): Promise<{ success: boolean; booking?: Booking; message?: string }> => {
+    try {
+      const res = await fetch('/api/bookings/offline', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bookingData),
+      });
+      const d = await res.json();
+      if (!res.ok || !d?.success) {
+        refreshBookings();
+        return { success: false, message: d?.message || 'Could not create offline booking.' };
+      }
 
-    setBookings(prev => [newBooking, ...prev]);
+      const sb = d.booking;
+      const savedId = sb?.id || `BK-OFF-${Date.now().toString().slice(-6)}`;
+      const resolvedSlots =
+        Array.isArray(sb?.slots) && sb.slots.length > 0
+          ? sb.slots
+          : Array.isArray(bookingData.segments) && bookingData.segments.length > 0
+          ? bookingData.segments
+          : [{ startTime: bookingData.startTime, endTime: bookingData.endTime }];
+      const newBooking: Booking = {
+        id: savedId,
+        boxId: sb?.boxId || bookingData.boxId,
+        boxName: bookingData.boxName,
+        groundId: sb?.groundId || bookingData.groundId,
+        groundName: bookingData.groundName,
+        groundArea: bookingData.groundArea,
+        groundPhone: bookingData.groundPhone,
+        groundAddress: bookingData.groundAddress,
+        playerId: sb?.playerId || currentUser.id,
+        playerName: sb?.offlinePlayerName || bookingData.playerName,
+        playerPhone: sb?.offlinePlayerPhone || bookingData.playerPhone,
+        date: sb?.date || bookingData.date,
+        slots: resolvedSlots,
+        totalAmount: sb?.totalAmount ?? bookingData.totalAmount,
+        advanceAmount: sb?.advanceAmount ?? bookingData.advanceAmount,
+        balanceAmount: sb?.balanceAmount ?? bookingData.balanceAmount,
+        paymentStatus: sb?.paymentStatus || (bookingData.balanceAmount <= 0 ? 'FULLY_PAID' : (bookingData.advanceAmount > 0 ? 'ADVANCE_PAID' : 'UNPAID')),
+        status: sb?.status || 'CONFIRMED',
+        refundPolicySnapshot: Array.isArray(sb?.refundPolicySnapshot) ? sb.refundPolicySnapshot : [],
+        utr: sb?.utr ?? (bookingData.advanceAmount > 0 ? (bookingData.paymentMode === 'UPI' ? 'UPI-OFFLINE-COLLECT' : 'CASH-AT-TURF') : undefined),
+        advanceVerified: sb?.advanceVerified ?? true,
+        bookingSource: sb?.bookingSource || 'OFFLINE',
+        paymentMode: sb?.paymentMode ?? (bookingData.advanceAmount > 0 ? (bookingData.paymentMode || 'CASH') : undefined),
+        notes: sb?.notes ?? bookingData.notes,
+        createdAt: sb?.createdAt || new Date().toISOString()
+      };
 
-    const blockRecord: OfflineBlock = {
-      id: tempBlockId,
-      boxId: bookingData.boxId,
-      groundId: bookingData.groundId,
-      date: bookingData.date,
-      startTime: bookingData.startTime,
-      endTime: bookingData.endTime,
-      reason: `Offline Walk-in: ${bookingData.playerName} (${bookingData.playerPhone})`
-    };
-    setOfflineBlocks(prev => [...prev, blockRecord]);
+      setBookings(prev => [newBooking, ...prev.filter((b) => b.id !== savedId)]);
+      const addedBlocks: OfflineBlock[] =
+        Array.isArray(d.blocks) && d.blocks.length > 0
+          ? d.blocks
+          : d.block
+          ? [d.block]
+          : [];
+      if (addedBlocks.length > 0) {
+        const addedIds = new Set(addedBlocks.map((blk) => blk.id));
+        setOfflineBlocks(prev => [...prev.filter((blk) => !addedIds.has(blk.id)), ...addedBlocks]);
+      }
 
-    fetch('/api/bookings/offline', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(bookingData),
-    })
-      .then((r) => r.json())
-      .then((d) => {
-        if (d?.success) {
-          if (d.booking?.id) {
-            setBookings((prev) => prev.map((b) => (b.id === tempId ? { ...b, id: d.booking.id } : b)));
-          }
-          if (d.block?.id) {
-            setOfflineBlocks((prev) => prev.map((bl) => (bl.id === tempBlockId ? d.block : bl)));
-          }
-        }
-      })
-      .catch((err) => console.error('Failed to persist offline booking:', err));
-
-    addAuditLog('OFFLINE_BOOKING_CREATED', 'BOOKING', tempId, `Offline slot booked by owner for ${bookingData.playerName}`);
-    return newBooking;
+      addAuditLog('OFFLINE_BOOKING_CREATED', 'BOOKING', savedId, `Offline slot booked by owner for ${bookingData.playerName}`);
+      return { success: true, booking: newBooking };
+    } catch (err) {
+      console.error('Failed to persist offline booking:', err);
+      return { success: false, message: 'Network error while saving offline booking.' };
+    }
   };
 
-  const markBalancePaid = (bookingId: string) => {
+  const markBalancePaid = (bookingId: string, paymentMode: 'CASH' | 'UPI' = 'CASH') => {
     setBookings(prev => prev.map(b => {
       if (b.id === bookingId) {
         return {
           ...b,
           balanceAmount: 0,
-          paymentStatus: 'FULLY_PAID'
+          paymentStatus: 'FULLY_PAID',
+          advanceVerified: b.advanceAmount > 0 ? true : b.advanceVerified,
+          paymentMode,
         };
       }
       return b;
     }));
 
-    fetch(`/api/bookings/${encodeURIComponent(bookingId)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'MARK_BALANCE_PAID' }),
-    }).catch((err) => console.error('Failed to persist balance paid:', err));
+    syncBookingPatch(bookingId, { action: 'MARK_BALANCE_PAID', paymentMode });
 
-    addAuditLog('BOOKING_BALANCE_COLLECTED', 'BOOKING', bookingId, `Remaining balance collected and marked fully paid.`);
+    addAuditLog('BOOKING_BALANCE_COLLECTED', 'BOOKING', bookingId, `Remaining balance collected (${paymentMode}) and marked fully paid.`);
   };
 
   // Offline Blocks & Slot Locks
@@ -907,47 +1075,46 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     fetch(`/api/blocks/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
   };
 
-  const lockSlotForMaintenance = (lockData: {
+  const lockSlotForMaintenance = async (lockData: {
     boxId: string;
     groundId: string;
     date: string;
     startTime: string;
     endTime: string;
+    segments?: Array<{ startTime: string; endTime: string }>;
     reason: string;
-  }) => {
-    const tempId = `lock_${Date.now()}`;
-    const newBlock: OfflineBlock = {
-      id: tempId,
-      boxId: lockData.boxId,
-      groundId: lockData.groundId,
-      date: lockData.date,
-      startTime: lockData.startTime,
-      endTime: lockData.endTime,
-      reason: lockData.reason || 'Maintenance'
-    };
-    setOfflineBlocks(prev => [...prev, newBlock]);
+  }): Promise<{ success: boolean; message?: string }> => {
+    try {
+      const res = await fetch('/api/blocks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(lockData),
+      });
+      const d = await res.json();
+      if (!res.ok || !d?.success || (!d.block && !Array.isArray(d.blocks))) {
+        refreshBookings();
+        return { success: false, message: d?.message || 'Could not lock slot.' };
+      }
 
-    fetch('/api/blocks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(lockData),
-    })
-      .then((r) => r.json())
-      .then((d) => {
-        if (d?.success && d.block) {
-          setOfflineBlocks((prev) => prev.map((b) => (b.id === tempId ? d.block : b)));
-        }
-      })
-      .catch((err) => console.error('Failed to persist slot lock:', err));
-
-    addAuditLog('SLOT_LOCKED', 'GROUND', lockData.groundId, `Slot ${lockData.date} ${lockData.startTime}-${lockData.endTime} locked: ${lockData.reason}`);
+      const addedBlocks = Array.isArray(d.blocks) && d.blocks.length > 0 ? d.blocks : [d.block];
+      setOfflineBlocks((prev) => [...prev, ...addedBlocks]);
+      addAuditLog('SLOT_LOCKED', 'GROUND', lockData.groundId, `Slot ${lockData.date} ${lockData.startTime}-${lockData.endTime} locked: ${lockData.reason}`);
+      return { success: true };
+    } catch (err) {
+      console.error('Failed to persist slot lock:', err);
+      return { success: false, message: 'Network error while locking slot.' };
+    }
   };
 
   const unlockSlot = (identifier: string) => {
-    const matchingBlocks = offlineBlocks.filter(b => b.id === identifier || b.id.includes(identifier));
-    setOfflineBlocks(prev => prev.filter(b => b.id !== identifier && !b.id.includes(identifier)));
+    const matchingBlocks = offlineBlocks.filter(b => b.id === identifier);
+    setOfflineBlocks(prev => prev.filter(b => b.id !== identifier));
     matchingBlocks.forEach((b) => {
-      fetch(`/api/blocks/${encodeURIComponent(b.id)}`, { method: 'DELETE' }).catch(() => {});
+      fetch(`/api/blocks/${encodeURIComponent(b.id)}`, { method: 'DELETE' })
+        .then((res) => {
+          if (!res.ok) refreshBookings();
+        })
+        .catch(() => refreshBookings());
     });
 
     const targetBookingId = identifier.replace('block_', '');
@@ -959,11 +1126,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
         return b;
       }));
-      fetch(`/api/bookings/${encodeURIComponent(matchingBooking.id)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'CANCEL', reason: 'Slot released/unlocked by Owner' }),
-      }).catch(() => {});
+      syncBookingPatch(matchingBooking.id, { action: 'CANCEL', reason: 'Slot released/unlocked by Owner' });
     }
   };
 
@@ -1386,6 +1549,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         cancelBooking,
         verifyAdvancePayment,
         markBookingCompleted,
+        markBookingRefunded,
+        refreshBookings,
         offlineBlocks,
         addOfflineBlock,
         removeOfflineBlock,
