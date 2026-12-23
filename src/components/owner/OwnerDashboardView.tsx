@@ -13,10 +13,11 @@ import {
   ArrowRight, 
   ChevronRight,
   Banknote,
+  RefreshCw,
 } from 'lucide-react';
-import { Ground } from '@/types';
+import { Booking, Ground } from '@/types';
 import { useApp } from '@/context/AppContext';
-import { formatTime12h, getTodayDateString } from '@/lib/dateUtils';
+import { formatTime12h, getTodayDateString, formatBookingTimeRanges } from '@/lib/dateUtils';
 
 interface OwnerDashboardViewProps {
   ground: Ground;
@@ -28,17 +29,23 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
   ground,
   onOpenBookingModal,
 }) => {
-  const { bookings, markBalancePaid } = useApp();
+  const { bookings, markBalancePaid, verifyAdvancePayment, refreshBookings } = useApp();
+  const [collectingBookingId, setCollectingBookingId] = React.useState<string | null>(null);
+  const [receivedConfirmBooking, setReceivedConfirmBooking] = React.useState<Booking | null>(null);
+  const [notReceivedConfirmBooking, setNotReceivedConfirmBooking] = React.useState<Booking | null>(null);
+  const [isRefreshing, setIsRefreshing] = React.useState(false);
   const todayDateStr = getTodayDateString();
 
-  // Filter bookings for this ground
+  // Filter bookings for this ground (strictly by groundId, fallback to groundName only if groundId missing)
   const groundBookings = useMemo(() => {
-    return bookings.filter(b => b.groundId === ground.id || b.groundName === ground.name);
+    return bookings.filter(b => b.groundId === ground.id || (!b.groundId && b.groundName === ground.name));
   }, [bookings, ground.id, ground.name]);
 
-  // Today's Bookings
+  // Today's Bookings (exclude cancelled, no-show, and temporary 5-min HELD holds)
   const todayBookings = useMemo(() => {
-    return groundBookings.filter(b => b.date === todayDateStr && b.status !== 'CANCELLED');
+    return groundBookings.filter(
+      b => b.date === todayDateStr && b.status !== 'CANCELLED' && b.status !== 'NO_SHOW' && b.status !== 'HELD'
+    );
   }, [groundBookings, todayDateStr]);
 
   // Financial Metrics
@@ -51,17 +58,44 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
 
     todayBookings.forEach(b => {
       todayTotal += b.totalAmount;
-      if (b.bookingSource === 'OFFLINE' || b.paymentMode === 'CASH') {
-        todayOfflineCash += (b.advanceAmount || 0);
+      const adv = b.advanceAmount || 0;
+      const bal = b.balanceAmount || 0;
+      const collectedBalance = Math.max(0, b.totalAmount - adv - bal);
+
+      if (b.bookingSource === 'OFFLINE') {
+        const advIsUpi = b.utr ? b.utr === 'UPI-OFFLINE-COLLECT' : b.paymentMode === 'UPI';
+        if (advIsUpi) {
+          todayOnlineUpi += adv;
+        } else {
+          todayOfflineCash += adv;
+        }
+        if (collectedBalance > 0) {
+          if (b.paymentMode === 'UPI') {
+            todayOnlineUpi += collectedBalance;
+          } else {
+            todayOfflineCash += collectedBalance;
+          }
+        }
       } else {
-        todayOnlineUpi += (b.advanceAmount || 0);
+        // Online advance is always UPI
+        todayOnlineUpi += adv;
+        // Collected balance at venue uses paymentMode (defaults to Cash if unspecified)
+        if (collectedBalance > 0) {
+          if (b.paymentMode === 'UPI') {
+            todayOnlineUpi += collectedBalance;
+          } else {
+            todayOfflineCash += collectedBalance;
+          }
+        }
       }
-      todayPendingBalance += (b.balanceAmount || 0);
+      todayPendingBalance += bal;
     });
 
     // Month-to-date
     const currentMonth = todayDateStr.slice(0, 7);
-    const monthBookings = groundBookings.filter(b => b.date.startsWith(currentMonth) && b.status !== 'CANCELLED');
+    const monthBookings = groundBookings.filter(
+      b => b.date.startsWith(currentMonth) && b.status !== 'CANCELLED' && b.status !== 'NO_SHOW' && b.status !== 'HELD'
+    );
     const monthTotalRevenue = monthBookings.reduce((sum, b) => sum + b.totalAmount, 0);
 
     return {
@@ -191,6 +225,18 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
             <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-[#065f46] text-[10px] font-extrabold">
               {todayBookings.length} Booked
             </span>
+            <button
+              type="button"
+              onClick={async () => {
+                setIsRefreshing(true);
+                await refreshBookings();
+                setIsRefreshing(false);
+              }}
+              className="p-1 rounded-lg text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 transition-colors"
+              title="Refresh live bookings"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            </button>
           </div>
 
           <Link
@@ -230,7 +276,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                       {b.boxName}
                     </span>
                     <span className="text-xs font-black text-slate-900">
-                      {formatTime12h(b.startTime)} - {formatTime12h(b.endTime)}
+                      {formatBookingTimeRanges(b)}
                     </span>
                   </div>
 
@@ -239,7 +285,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                       ? 'bg-amber-100 text-amber-800'
                       : 'bg-blue-100 text-blue-800'
                   }`}>
-                    {b.bookingSource === 'OFFLINE' ? 'Walk-in / Cash' : 'Online App'}
+                    {b.bookingSource === 'OFFLINE' ? 'Walk-in / Cash' : 'Online Booking'}
                   </span>
                 </div>
 
@@ -247,7 +293,16 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                 <div className="flex items-center justify-between pt-1">
                   <div>
                     <h4 className="text-xs font-black text-slate-800">{b.playerName}</h4>
-                    <span className="text-[11px] text-slate-500 font-medium">+91 {b.playerPhone}</span>
+                    <div className="flex items-center space-x-1.5">
+                      <span className="text-[11px] text-slate-500 font-medium">
+                        {b.playerPhone?.startsWith('+') ? b.playerPhone : `+91 ${b.playerPhone}`}
+                      </span>
+                      {b.bookingSource !== 'OFFLINE' && b.advanceAmount > 0 && !b.advanceVerified && (
+                        <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800">
+                          Verify UTR
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {/* 1-Tap Action Call & WhatsApp */}
@@ -260,7 +315,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                       <Phone className="w-3.5 h-3.5" />
                     </a>
                     <a
-                      href={`https://wa.me/91${b.playerPhone}?text=${encodeURIComponent(`Hi ${b.playerName}, regarding your match today at ${ground.name} (${formatTime12h(b.startTime)}):`)}`}
+                      href={`https://wa.me/91${(b.playerPhone || '').replace(/\D/g, '').slice(-10)}?text=${encodeURIComponent(`Hi ${b.playerName}, regarding your match today at ${ground.name} (${formatBookingTimeRanges(b)}):`)}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="p-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#065f46] transition-colors"
@@ -271,16 +326,48 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                   </div>
                 </div>
 
+                {/* Advance UTR Verification Prompt */}
+                {b.bookingSource !== 'OFFLINE' && b.advanceAmount > 0 && !b.advanceVerified && (
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-extrabold text-amber-950">
+                        Advance UPI Check: ₹{b.advanceAmount}
+                      </span>
+                      {b.utr && (
+                        <span className="font-mono text-[10px] bg-white/80 px-1.5 py-0.5 rounded border border-amber-200 text-amber-900">
+                          UTR: {b.utr}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-end space-x-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setReceivedConfirmBooking(b)}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[10.5px]"
+                      >
+                        ✓ Advance Received
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNotReceivedConfirmBooking(b)}
+                        className="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold text-[10.5px]"
+                      >
+                        ✕ Not Received
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Bottom Row: Payment Breakdown & Collect Action */}
                 <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
                   <div className="flex items-center space-x-2">
                     <span className="text-slate-500 text-[11px]">
-                      Adv: <strong className="text-slate-800">₹{b.advanceAmount}</strong>
+                      Advance: <strong className="text-slate-800">₹{b.advanceAmount}</strong>
                     </span>
                     <span className="text-slate-300">•</span>
                     {b.balanceAmount > 0 ? (
                       <span className="text-[11px]">
-                        Bal: <strong className="text-[#ff6813]">₹{b.balanceAmount} Due</strong>
+                        Balance Due: <strong className="text-[#ff6813]">₹{b.balanceAmount}</strong>
                       </span>
                     ) : (
                       <span className="text-[11px] font-bold text-emerald-700">
@@ -289,14 +376,47 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                     )}
                   </div>
 
-                  {/* Mark Balance Paid Button */}
-                  {b.balanceAmount > 0 && (
-                    <button
-                      onClick={() => markBalancePaid(b.id)}
-                      className="px-2.5 py-1 rounded-xl bg-orange-50 hover:bg-orange-100 text-[#ff6813] border border-orange-200 text-[11px] font-bold transition-colors"
-                    >
-                      Collect ₹{b.balanceAmount}
-                    </button>
+                  {/* Collect Remaining Balance Button (hidden while online advance UTR verification is pending) */}
+                  {b.balanceAmount > 0 && (b.bookingSource === 'OFFLINE' || b.advanceAmount <= 0 || b.advanceVerified) && (
+                    collectingBookingId === b.id ? (
+                      <div className="flex items-center space-x-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            markBalancePaid(b.id, 'CASH');
+                            setCollectingBookingId(null);
+                          }}
+                          className="px-2 py-1 rounded-lg bg-emerald-700 text-white text-[10px] font-bold"
+                        >
+                          💵 Cash
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            markBalancePaid(b.id, 'UPI');
+                            setCollectingBookingId(null);
+                          }}
+                          className="px-2 py-1 rounded-lg bg-blue-700 text-white text-[10px] font-bold"
+                        >
+                          📱 UPI
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCollectingBookingId(null)}
+                          className="px-1.5 py-1 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-bold"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setCollectingBookingId(b.id)}
+                        className="px-2.5 py-1 rounded-xl bg-orange-50 hover:bg-orange-100 text-[#ff6813] border border-orange-200 text-[11px] font-bold transition-colors"
+                      >
+                        Collect Balance ₹{b.balanceAmount}
+                      </button>
+                    )
                   )}
                 </div>
 
@@ -305,6 +425,74 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Confirm Advance Received Modal */}
+      {receivedConfirmBooking && (
+        <div className="fixed inset-0 z-[135] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+          <div className="w-full max-w-sm rounded-3xl bg-white p-5 text-slate-900 shadow-2xl space-y-4">
+            <h4 className="text-sm font-black text-emerald-800">Confirm UPI Payment Received?</h4>
+            <p className="text-xs text-slate-600">
+              Please confirm you have received <strong className="text-emerald-700">₹{receivedConfirmBooking.advanceAmount}</strong> from{' '}
+              <strong>{receivedConfirmBooking.playerName}</strong>
+              {receivedConfirmBooking.utr ? ` (UTR: ${receivedConfirmBooking.utr})` : ''} in your bank/UPI app.
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setReceivedConfirmBooking(null)}
+                className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  verifyAdvancePayment(receivedConfirmBooking.id, true);
+                  setReceivedConfirmBooking(null);
+                }}
+                className="py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs"
+              >
+                Yes, Received
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Advance Not Received Modal */}
+      {notReceivedConfirmBooking && (
+        <div className="fixed inset-0 z-[135] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+          <div className="w-full max-w-sm rounded-3xl bg-white p-5 text-slate-900 shadow-2xl space-y-4">
+            <h4 className="text-sm font-black text-rose-700">Payment Not Received?</h4>
+            <p className="text-xs text-slate-600">
+              Are you sure ₹{notReceivedConfirmBooking.advanceAmount} UPI from{' '}
+              <strong>{notReceivedConfirmBooking.playerName}</strong>
+              {notReceivedConfirmBooking.utr ? ` (UTR: ${notReceivedConfirmBooking.utr})` : ''} was{' '}
+              <strong>NOT received</strong> in your bank? This will immediately{' '}
+              <strong className="text-rose-700">cancel the booking</strong> and release the slot.
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setNotReceivedConfirmBooking(null)}
+                className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs"
+              >
+                Go Back
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  verifyAdvancePayment(notReceivedConfirmBooking.id, false);
+                  setNotReceivedConfirmBooking(null);
+                }}
+                className="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs"
+              >
+                Yes, Cancel Booking
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );

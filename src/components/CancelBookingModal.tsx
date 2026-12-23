@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { Booking } from '@/types';
 import { useApp } from '@/context/AppContext';
-import { formatSlotTimeRange, formatDateDisplay } from '@/lib/dateUtils';
+import { formatSlotTimeRange, formatDateDisplay, formatBookingTimeRanges, getBookingStartTime } from '@/lib/dateUtils';
 
 interface CancelBookingModalProps {
   isOpen: boolean;
@@ -47,7 +47,8 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
     if (!booking) return { refundAmount: 0, refundPercent: 0, diffHours: 0 };
 
     try {
-      const matchDateTime = new Date(`${booking.date}T${booking.startTime}:00`);
+      const startStr = getBookingStartTime(booking) || '00:00';
+      const matchDateTime = new Date(`${booking.date}T${startStr}:00`);
       const now = new Date();
       const diffHours = (matchDateTime.getTime() - now.getTime()) / (1000 * 60 * 60);
 
@@ -189,7 +190,7 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
 
                 <div className="flex items-center space-x-1.5 text-xs text-slate-700 font-bold pt-1.5 border-t border-slate-200">
                   <Clock className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
-                  <span>{formatDateDisplay(booking.date)} • {formatSlotTimeRange(booking.startTime, booking.endTime)}</span>
+                  <span>{formatDateDisplay(booking.date)} • {formatBookingTimeRanges(booking)}</span>
                 </div>
               </div>
 

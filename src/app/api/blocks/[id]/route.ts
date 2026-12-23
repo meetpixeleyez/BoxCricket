@@ -17,7 +17,17 @@ export async function DELETE(
     }
 
     const { id } = await params;
-    await prisma.boxBlock.delete({ where: { id } }).catch(() => null);
+    const existing = await prisma.boxBlock.findUnique({
+      where: { id },
+      include: { ground: { select: { ownerId: true } } },
+    });
+    if (!existing) {
+      return NextResponse.json({ success: false, message: 'Block not found' }, { status: 404 });
+    }
+    if (payload.role !== 'ADMIN' && existing.ground.ownerId !== payload.userId) {
+      return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
+    }
+    await prisma.boxBlock.delete({ where: { id } });
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('Error in DELETE /api/blocks/[id]:', error);

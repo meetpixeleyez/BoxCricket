@@ -205,8 +205,7 @@ model Booking {
   groundId             String        @map("ground_id")
   playerId             String        @map("player_id")
   date                 String        // YYYY-MM-DD
-  startTime            String        @map("start_time")
-  endTime              String        @map("end_time")
+  slots                Json          @default("[]") @map("slots")
   totalAmount          Int           @map("total_amount")
   advanceAmount        Int           @default(0) @map("advance_amount")
   balanceAmount        Int           @map("balance_amount")
@@ -230,7 +229,7 @@ model Booking {
   player               User          @relation(fields: [playerId], references: [id])
   review               Review?
 
-  @@index([boxId, date, startTime])
+  @@index([boxId, date])
   @@map("bookings")
 }
 

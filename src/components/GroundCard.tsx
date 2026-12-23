@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { SlotPickerModal } from './SlotPickerModal';
 import { BookingCheckoutModal } from './BookingCheckoutModal';
-import { getGroundCurrentMinPrice } from '@/lib/slotPricing';
+import { getGroundCurrentMinPricing } from '@/lib/slotPricing';
 
 interface GroundCardProps {
   ground: Ground;
@@ -20,7 +20,8 @@ export const GroundCard: React.FC<GroundCardProps> = ({ ground }) => {
   const [showCheckout, setShowCheckout] = useState(false);
   const [bookingDetails, setBookingDetails] = useState<any>(null);
 
-  const minPrice = getGroundCurrentMinPrice(ground);
+  const currentPricing = getGroundCurrentMinPricing(ground);
+  const minPrice = currentPricing.price;
   const primaryImage = ground.images?.[0] || '';
 
   const handleConfirmSlot = (details: any) => {
@@ -48,18 +49,14 @@ export const GroundCard: React.FC<GroundCardProps> = ({ ground }) => {
             </div>
           )}
 
-          {/* Rating Badge */}
-          <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-white/90 backdrop-blur-md text-slate-900 font-extrabold text-xs flex items-center space-x-1 shadow-md">
-            <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
-            {ground.totalReviews > 0 ? (
-              <>
-                <span>{ground.avgRating}</span>
-                <span className="text-slate-400 font-normal">({ground.totalReviews})</span>
-              </>
-            ) : (
-              <span>New</span>
-            )}
-          </div>
+          {/* Rating Badge (only shown once ground has reviews) */}
+          {ground.totalReviews > 0 && (
+            <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-white/90 backdrop-blur-md text-slate-900 font-extrabold text-xs flex items-center space-x-1 shadow-md">
+              <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+              <span>{ground.avgRating}</span>
+              <span className="text-slate-400 font-normal">({ground.totalReviews})</span>
+            </div>
+          )}
 
           {/* Area Tag */}
           <div className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-md text-white font-bold text-xs shadow-md">
@@ -95,6 +92,17 @@ export const GroundCard: React.FC<GroundCardProps> = ({ ground }) => {
                     <span className="text-xs font-bold text-slate-500">Rates TBD</span>
                   )}
                 </span>
+                {minPrice > 0 && (
+                  <div className="mt-0.5">
+                    <span className="inline-block text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-100/80 text-emerald-800">
+                      {currentPricing.rateType === 'WEEKEND'
+                        ? 'Now: Weekend'
+                        : currentPricing.rateType === 'NIGHT'
+                        ? 'Now: Night'
+                        : 'Now: Day'}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 

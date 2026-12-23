@@ -15,43 +15,62 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { holdId, utr, paymentStatus = 'ADVANCE_PAID' } = body;
+    const { holdId, holdIds, utr, paymentStatus = 'ADVANCE_PAID' } = body;
 
-    if (!holdId) {
+    const targetHoldIds: string[] = Array.isArray(holdIds) && holdIds.length > 0
+      ? holdIds.filter((id: any) => typeof id === 'string' && id.trim())
+      : holdId
+      ? [holdId]
+      : [];
+
+    if (targetHoldIds.length === 0) {
       return NextResponse.json({ success: false, message: 'Missing hold ID.' }, { status: 400 });
     }
 
     const now = new Date();
-    const held = await prisma.booking.findUnique({ where: { id: holdId } });
+    const heldList = await prisma.booking.findMany({
+      where: { id: { in: targetHoldIds } },
+    });
 
-    if (!held || held.playerId !== payload.userId) {
+    if (heldList.length !== targetHoldIds.length || heldList.some((h) => h.playerId !== payload.userId)) {
       return NextResponse.json(
         { success: false, message: 'Reservation not found or already released.' },
         { status: 404 }
       );
     }
 
-    if (held.status !== 'HELD') {
+    const nonHeld = heldList.find((h) => h.status !== 'HELD');
+    if (nonHeld) {
       return NextResponse.json(
-        { success: false, message: `Booking is already ${held.status.toLowerCase()}.` },
+        { success: false, message: `Booking is already ${nonHeld.status.toLowerCase()}.` },
         { status: 409 }
       );
     }
 
-    if (held.holdExpiresAt && held.holdExpiresAt <= now) {
-      await prisma.booking.delete({ where: { id: holdId } }).catch(() => {});
+    const hasExpired = heldList.some((h) => h.holdExpiresAt && h.holdExpiresAt <= now);
+    if (hasExpired) {
+      await prisma.booking.deleteMany({ where: { id: { in: targetHoldIds }, status: 'HELD' } }).catch(() => {});
       return NextResponse.json(
         { success: false, expired: true, message: 'Your 5-minute checkout hold expired. Please select the slot again.' },
         { status: 410 }
       );
     }
 
-    // Prevent duplicate 12-digit UTR reuse across confirmed bookings
-    if (utr && /^\d{12}$/.test(String(utr).trim())) {
+    const cleanedUtr = utr ? String(utr).trim().replace(/\D/g, '') : '';
+    const requiresAdvanceUtr = heldList.some((h) => h.advanceAmount > 0);
+    if (requiresAdvanceUtr && cleanedUtr.length !== 12) {
+      return NextResponse.json(
+        { success: false, message: 'A valid 12-digit UPI UTR / Transaction ID is required to confirm advance payment.' },
+        { status: 400 }
+      );
+    }
+
+    // Prevent duplicate 12-digit UTR reuse across other confirmed bookings
+    if (cleanedUtr.length === 12) {
       const duplicateUtr = await prisma.booking.findFirst({
         where: {
-          utr: String(utr).trim(),
-          id: { not: holdId },
+          utr: cleanedUtr,
+          id: { notIn: targetHoldIds },
           status: { in: ['CONFIRMED', 'COMPLETED'] },
         },
       });
@@ -63,19 +82,31 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const confirmed = await prisma.booking.update({
-      where: { id: holdId },
-      data: {
-        status: 'CONFIRMED',
-        holdExpiresAt: null,
-        utr: utr || null,
-        paymentStatus,
-      },
-    });
+    const confirmedList = await prisma.$transaction(
+      targetHoldIds.map((id) => {
+        const heldItem = heldList.find((h) => h.id === id)!;
+        const derivedPaymentStatus =
+          heldItem.advanceAmount <= 0
+            ? 'UNPAID'
+            : heldItem.balanceAmount <= 0
+            ? 'FULLY_PAID'
+            : 'ADVANCE_PAID';
+        return prisma.booking.update({
+          where: { id },
+          data: {
+            status: 'CONFIRMED',
+            holdExpiresAt: null,
+            utr: cleanedUtr || null,
+            paymentStatus: derivedPaymentStatus,
+          },
+        });
+      })
+    );
 
     return NextResponse.json({
       success: true,
-      booking: confirmed,
+      booking: confirmedList[0],
+      bookings: confirmedList,
     });
   } catch (error) {
     console.error('Error in POST /api/bookings/confirm:', error);

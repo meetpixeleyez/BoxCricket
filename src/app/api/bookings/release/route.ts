@@ -15,21 +15,25 @@ export async function POST(req: NextRequest) {
     }
 
     const rawBody = await req.text();
-    let holdId: string | undefined;
+    let targetHoldIds: string[] = [];
     try {
       const parsed = JSON.parse(rawBody || '{}');
-      holdId = parsed.holdId;
+      if (Array.isArray(parsed.holdIds)) {
+        targetHoldIds = parsed.holdIds.filter((id: any) => typeof id === 'string' && !id.startsWith('HOLD-'));
+      } else if (typeof parsed.holdId === 'string' && !parsed.holdId.startsWith('HOLD-')) {
+        targetHoldIds = [parsed.holdId];
+      }
     } catch {
-      holdId = undefined;
+      targetHoldIds = [];
     }
 
-    if (!holdId || String(holdId).startsWith('HOLD-')) {
+    if (targetHoldIds.length === 0) {
       return NextResponse.json({ success: true });
     }
 
     await prisma.booking.deleteMany({
       where: {
-        id: holdId,
+        id: { in: targetHoldIds },
         playerId: payload.userId,
         status: 'HELD',
       },

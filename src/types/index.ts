@@ -122,8 +122,7 @@ export interface Booking {
   playerName: string;
   playerPhone: string;
   date: string;
-  startTime: string;
-  endTime: string;
+  slots: Array<{ startTime: string; endTime: string }>;
   totalAmount: number;
   advanceAmount: number;
   balanceAmount: number;

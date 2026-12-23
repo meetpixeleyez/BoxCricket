@@ -15,7 +15,7 @@ import {
   ChevronRight,
   Share2
 } from 'lucide-react';
-import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { formatSlotTimeRange, formatDateDisplay, getTodayDateString } from '@/lib/dateUtils';
 
 export interface BookingCheckoutModalProps {
@@ -43,6 +43,7 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
   totalAmount: propTotalAmount,
   onBack
 }) => {
+  const router = useRouter();
   const { createBooking, currentUser } = useApp();
 
   const activeBox = bookingDetails?.box || box;
@@ -60,6 +61,11 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
     : fallbackAdvanceAmount;
   const balanceAmount = totalAmount - advanceAmount;
   const holdId: string | undefined = bookingDetails?.holdId;
+  const holdIds: string[] = Array.isArray(bookingDetails?.holdIds) && bookingDetails.holdIds.length > 0
+    ? bookingDetails.holdIds
+    : holdId
+    ? [holdId]
+    : [];
   const holdExpiresAt: string | undefined = bookingDetails?.holdExpiresAt;
 
   // 5-Minute Hold Timer
@@ -69,14 +75,15 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
   const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [shareStatus, setShareStatus] = useState<string | null>(null);
 
   const releaseHold = async () => {
-    if (!holdId || confirmedBooking) return;
+    if (holdIds.length === 0 || confirmedBooking) return;
     try {
       await fetch('/api/bookings/release', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ holdId }),
+        body: JSON.stringify({ holdId, holdIds }),
       });
     } catch (e) {}
   };
@@ -94,15 +101,15 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
   }, [isOpen, confirmedBooking, holdExpiresAt]);
 
   useEffect(() => {
-    if (!isOpen || confirmedBooking || !holdId) return;
+    if (!isOpen || confirmedBooking || holdIds.length === 0) return;
     const handleBeforeUnload = () => {
       try {
-        navigator.sendBeacon('/api/bookings/release', JSON.stringify({ holdId }));
+        navigator.sendBeacon('/api/bookings/release', JSON.stringify({ holdId, holdIds }));
       } catch (e) {}
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [isOpen, confirmedBooking, holdId]);
+  }, [isOpen, confirmedBooking, holdId, holdIds.length]);
 
   useEffect(() => {
     if (!isOpen || confirmedBooking) return;
@@ -118,8 +125,6 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
     }, 1000);
     return () => clearInterval(interval);
   }, [isOpen, confirmedBooking, holdId]);
-
-  if (!isOpen) return null;
 
   const formatTimer = (secs: number) => {
     const mins = Math.floor(secs / 60);
@@ -158,13 +163,14 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
     setErrorMsg('');
 
     try {
-      let confirmedId: string | undefined = holdId;
-      if (holdId) {
+      let confirmedBookings: any[] = [];
+      if (holdIds.length > 0) {
         const res = await fetch('/api/bookings/confirm', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             holdId,
+            holdIds,
             utr: cleanedUtr || undefined,
             paymentStatus: advanceAmount > 0 ? 'ADVANCE_PAID' : 'UNPAID',
           }),
@@ -175,30 +181,61 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
           setIsSubmitting(false);
           return;
         }
-        confirmedId = data.booking?.id || holdId;
+        confirmedBookings = Array.isArray(data.bookings) ? data.bookings : data.booking ? [data.booking] : [];
       }
 
-      const newBooking = createBooking({
-        id: confirmedId,
-        boxId: activeBox.id,
-        boxName: activeBox.name,
-        groundId: ground.id,
-        groundName: ground.name,
-        groundArea: ground.area,
-        groundPhone: ground.phone,
-        groundAddress: ground.addressLine,
-        date,
-        startTime,
-        endTime,
-        totalAmount,
-        advanceAmount,
-        balanceAmount,
-        paymentStatus: advanceAmount > 0 ? 'ADVANCE_PAID' : 'UNPAID',
-        utr: cleanedUtr || undefined,
-        refundPolicySnapshot: ground.paymentSettings?.refundTiers || []
-      });
-
-      setConfirmedBooking(newBooking);
+      if (confirmedBookings.length > 1) {
+        let firstCreated: Booking | null = null;
+        for (const cb of confirmedBookings) {
+          const created = createBooking({
+            id: cb.id,
+            boxId: activeBox.id,
+            boxName: activeBox.name,
+            groundId: ground.id,
+            groundName: ground.name,
+            groundArea: ground.area,
+            groundPhone: ground.phone,
+            groundAddress: ground.addressLine,
+            date,
+            startTime: cb.startTime,
+            endTime: cb.endTime,
+            totalAmount: cb.totalAmount,
+            advanceAmount: cb.advanceAmount,
+            balanceAmount: cb.balanceAmount,
+            paymentStatus: advanceAmount > 0 ? (balanceAmount <= 0 ? 'FULLY_PAID' : 'ADVANCE_PAID') : 'UNPAID',
+            utr: cleanedUtr || undefined,
+            refundPolicySnapshot: ground.paymentSettings?.refundTiers || [],
+          });
+          if (!firstCreated) firstCreated = created;
+        }
+        setConfirmedBooking(firstCreated);
+      } else {
+        const confirmedId = confirmedBookings[0]?.id || holdId;
+        const segmentRanges = Array.isArray(bookingDetails?.segments) && bookingDetails.segments.length > 0
+          ? bookingDetails.segments.map((seg: any) => ({ startTime: seg.startTime, endTime: seg.endTime }))
+          : undefined;
+        const newBooking = createBooking({
+          id: confirmedId,
+          boxId: activeBox.id,
+          boxName: activeBox.name,
+          groundId: ground.id,
+          groundName: ground.name,
+          groundArea: ground.area,
+          groundPhone: ground.phone,
+          groundAddress: ground.addressLine,
+          date,
+          startTime,
+          endTime,
+          slots: segmentRanges,
+          totalAmount,
+          advanceAmount,
+          balanceAmount,
+          paymentStatus: advanceAmount > 0 ? (balanceAmount <= 0 ? 'FULLY_PAID' : 'ADVANCE_PAID') : 'UNPAID',
+          utr: cleanedUtr || undefined,
+          refundPolicySnapshot: ground.paymentSettings?.refundTiers || [],
+        });
+        setConfirmedBooking(newBooking);
+      }
     } catch (e: any) {
       setErrorMsg(e.message || 'Error confirming booking');
     } finally {
@@ -230,6 +267,8 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
   }, [storedQrUrl, upiId, ground.name, advanceAmount]);
 
   const qrUrl = storedQrUrl || generatedQrUrl;
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto animate-in fade-in">
@@ -284,7 +323,7 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
                   Match Slot Reserved!
                 </h2>
                 <p className="text-xs text-slate-500 mt-1">
-                  Booking confirmed for +91 {currentUser.phone}
+                  Booking confirmed for {currentUser.phone?.startsWith('+') ? currentUser.phone : `+91 ${currentUser.phone}`}
                 </p>
               </div>
 
@@ -295,11 +334,13 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
                   <span className="text-emerald-800 font-black">{box.name}</span>
                 </div>
                 <div className="text-slate-500 text-[11px] font-bold">
-                  {formatDateDisplay(date)} • {formatSlotTimeRange(startTime, endTime)}
+                  {formatDateDisplay(date)} • {Array.isArray(bookingDetails?.segments) && bookingDetails.segments.length > 1
+                    ? bookingDetails.segments.map((seg: any) => formatSlotTimeRange(seg.startTime, seg.endTime)).join(', ')
+                    : formatSlotTimeRange(startTime, endTime)}
                 </div>
                 <div className="pt-2 border-t border-slate-200 flex justify-between">
-                  <span className="text-slate-500">Advance Paid:</span>
-                  <span className="font-bold text-emerald-700">₹{advanceAmount} (Verified)</span>
+                  <span className="text-slate-500">Advance Paid (UTR Submitted):</span>
+                  <span className="font-bold text-emerald-700">₹{advanceAmount} (Pending Owner Check)</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Balance at Ground:</span>
@@ -309,22 +350,76 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
 
               {/* Actions */}
               <div className="space-y-2 pt-2">
-                <Link
-                  href="/my-bookings"
-                  onClick={onClose}
-                  className="w-full py-3.5 stitch-btn-orange text-xs flex items-center justify-center space-x-1.5 shadow-md"
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    router.push('/my-bookings');
+                  }}
+                  className="w-full py-3.5 stitch-btn-orange text-xs flex items-center justify-center space-x-1.5 shadow-md cursor-pointer"
                 >
                   <Ticket className="w-4 h-4" />
                   <span>View in My Bookings</span>
-                </Link>
+                </button>
 
                 <button
-                  onClick={() => alert('Booking details shared with team!')}
-                  className="w-full py-3 rounded-2xl bg-blue-50 text-blue-700 font-bold text-xs flex items-center justify-center space-x-1.5 hover:bg-blue-100 transition-colors"
+                  type="button"
+                  onClick={async () => {
+                    const timeSummary =
+                      Array.isArray(bookingDetails?.segments) && bookingDetails.segments.length > 1
+                        ? bookingDetails.segments
+                            .map((seg: any) => formatSlotTimeRange(seg.startTime, seg.endTime))
+                            .join(', ')
+                        : formatSlotTimeRange(startTime, endTime);
+                    const ticketText = [
+                      `🏏 *BoxKhel Match Confirmed!*`,
+                      `📍 *${ground.name}* (${box.name})`,
+                      `🗺️ ${ground.addressLine}, ${ground.area}`,
+                      `📅 ${formatDateDisplay(date)} • ⏰ ${timeSummary}`,
+                      `💰 Advance Paid: ₹${advanceAmount} | Balance at Ground: ₹${balanceAmount}`,
+                      `🎫 Booking ID: #${confirmedBooking.id}`,
+                      ground.mapUrl ? `📌 Maps: ${ground.mapUrl}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join('\n');
+
+                    try {
+                      if (typeof navigator !== 'undefined' && navigator.share) {
+                        await navigator.share({
+                          title: `BoxKhel Match: ${ground.name}`,
+                          text: ticketText,
+                        });
+                        setShareStatus('Ticket shared with your squad!');
+                        setTimeout(() => setShareStatus(null), 3000);
+                        return;
+                      }
+                    } catch (err: any) {
+                      if (err?.name === 'AbortError') return;
+                    }
+
+                    try {
+                      if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                        await navigator.clipboard.writeText(ticketText);
+                        setShareStatus('Ticket copied! Paste it in WhatsApp to share with your squad.');
+                        setTimeout(() => setShareStatus(null), 3500);
+                        return;
+                      }
+                    } catch {}
+
+                    setShareStatus('Copy failed — please take a screenshot to share.');
+                    setTimeout(() => setShareStatus(null), 3000);
+                  }}
+                  className="w-full py-3 rounded-2xl bg-blue-50 text-blue-700 font-bold text-xs flex items-center justify-center space-x-1.5 hover:bg-blue-100 transition-colors cursor-pointer"
                 >
                   <Share2 className="w-4 h-4" />
                   <span>Share Ticket with Squad</span>
                 </button>
+
+                {shareStatus && (
+                  <p className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl py-2 px-3">
+                    {shareStatus}
+                  </p>
+                )}
               </div>
 
             </div>
@@ -424,12 +519,6 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
                       : 'border-slate-200 focus:border-emerald-600'
                   }`}
                 />
-                <p className="text-[10.5px] text-slate-500 mt-1 flex items-center justify-between">
-                  <span>Found in GPay/PhonePe/Paytm payment receipt.</span>
-                  {utrInput.length > 0 && utrInput.length < 12 && (
-                    <span className="text-amber-700 font-bold">{12 - utrInput.length} more digits needed</span>
-                  )}
-                </p>
               </div>
 
               {errorMsg && (

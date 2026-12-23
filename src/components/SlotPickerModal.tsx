@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { Ground, Box, TurfType } from '@/types';
 import { useApp } from '@/context/AppContext';
-import { formatSlotTimeRange } from '@/lib/dateUtils';
+import { formatSlotTimeRange, bookingOverlapsRange, timeRangesOverlap } from '@/lib/dateUtils';
 import { getSlotPriceForBox } from '@/lib/slotPricing';
 
 const formatTime12h = (time24: string) => {
@@ -48,6 +48,8 @@ interface SlotItem {
   tagLabel?: string;
   isBooked?: boolean;
   bookedBy?: string;
+  isMaintenance?: boolean;
+  maintenanceReason?: string;
   isPast?: boolean;
 }
 
@@ -76,7 +78,8 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
   const [selectedDateIndex, setSelectedDateIndex] = useState(0);
 
   // Slot Filter Category: 'ALL' | 'morning' | 'afternoon' | 'evening' | 'night'
-  const [slotCategoryFilter, setSlotCategoryFilter] = useState<'ALL' | 'morning' | 'afternoon' | 'evening' | 'night'>('evening');
+  const [slotCategoryFilter, setSlotCategoryFilter] = useState<'ALL' | 'morning' | 'afternoon' | 'evening' | 'night'>('ALL');
+  const [onlyAvailable, setOnlyAvailable] = useState<boolean>(true);
 
   // Selected Slots (Starts clean/empty)
   const [selectedSlotIds, setSelectedSlotIds] = useState<string[]>([]);
@@ -89,8 +92,9 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
   // Payment Preference: 'ADVANCE' | 'FULL'
   const [paymentPreference, setPaymentPreference] = useState<'ADVANCE' | 'FULL'>('ADVANCE');
 
-  // Real-time PostgreSQL holds & bookings + lock state
+  // Real-time PostgreSQL holds, bookings & blocks + lock state
   const [remoteBookings, setRemoteBookings] = useState<any[]>([]);
+  const [remoteBlocks, setRemoteBlocks] = useState<any[] | null>(null);
   const [isHoldingSlot, setIsHoldingSlot] = useState(false);
   const [holdError, setHoldError] = useState<string | null>(null);
 
@@ -132,12 +136,19 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
   const fetchLiveSlotBookings = async () => {
     if (!isOpen || !activeBox?.id || !selectedDate?.dateStr) return;
     try {
-      const res = await fetch(
-        `/api/bookings?boxId=${encodeURIComponent(activeBox.id)}&date=${encodeURIComponent(selectedDate.dateStr)}`
-      );
-      const data = await res.json();
-      if (data?.success && Array.isArray(data.bookings)) {
-        setRemoteBookings(data.bookings);
+      const [bRes, blRes] = await Promise.all([
+        fetch(
+          `/api/bookings?boxId=${encodeURIComponent(activeBox.id)}&date=${encodeURIComponent(selectedDate.dateStr)}`,
+          { cache: 'no-store' }
+        ),
+        fetch('/api/blocks', { cache: 'no-store' }),
+      ]);
+      const [bData, blData] = await Promise.all([bRes.json(), blRes.json()]);
+      if (bData?.success && Array.isArray(bData.bookings)) {
+        setRemoteBookings(bData.bookings);
+      }
+      if (blData?.success && Array.isArray(blData.blocks)) {
+        setRemoteBlocks(blData.blocks);
       }
     } catch (e) {}
   };
@@ -188,32 +199,37 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
         (b.boxId === activeBox.id || (b.groundId === ground.id && (b.boxName === activeBox.name || ground.boxes.length === 1))) && 
         b.date === dateStr && 
         b.status !== 'CANCELLED' &&
+        b.status !== 'NO_SHOW' &&
         (b.status !== 'HELD' || !b.holdExpiresAt || new Date(b.holdExpiresAt).getTime() > nowMs) &&
-        (start < b.endTime && end > b.startTime)
+        bookingOverlapsRange(b, start, end)
       );
       if (matchingBooking) {
         return {
           isBooked: true,
-          bookedBy: matchingBooking.status === 'HELD' ? 'In Checkout' : matchingBooking.playerName || 'Reserved',
+          bookedBy: matchingBooking.status === 'HELD' ? 'In Checkout' : 'Booked',
+          isMaintenance: false,
+          maintenanceReason: undefined,
         };
       }
 
-      // Check offline blocks
-      const hasBlock = offlineBlocks.some(ob => 
+      // Check offline blocks (prefer fresh remoteBlocks when available, midnight-safe)
+      const activeBlocks = remoteBlocks ?? offlineBlocks;
+      const obInfo = activeBlocks.find(ob => 
         (ob.boxId === activeBox.id || (ob.groundId === ground.id && ground.boxes.length === 1)) && 
         ob.date === dateStr &&
-        (start < ob.endTime && end > ob.startTime)
+        timeRangesOverlap(start, end, ob.startTime, ob.endTime)
       );
-      if (hasBlock) {
-        const obInfo = offlineBlocks.find(ob => 
-          (ob.boxId === activeBox.id || (ob.groundId === ground.id && ground.boxes.length === 1)) && 
-          ob.date === dateStr &&
-          (start < ob.endTime && end > ob.startTime)
-        );
-        return { isBooked: true, bookedBy: obInfo?.reason || 'Maintenance' };
+      if (obInfo) {
+        const isWalkIn = (obInfo.reason || '').startsWith('Offline Walk-in:');
+        return {
+          isBooked: true,
+          bookedBy: isWalkIn ? 'Booked' : 'Maintenance',
+          isMaintenance: !isWalkIn,
+          maintenanceReason: !isWalkIn ? obInfo.reason || 'Turf Maintenance' : undefined,
+        };
       }
 
-      return { isBooked: false, bookedBy: undefined };
+      return { isBooked: false, bookedBy: undefined, isMaintenance: false, maintenanceReason: undefined };
     };
 
     const [oh, om] = openTimeStr.split(':').map(Number);
@@ -254,7 +270,7 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
         tagLabel = 'Night';
       }
 
-      const { isBooked, bookedBy } = isSlotBooked(start24, end24);
+      const { isBooked, bookedBy, isMaintenance, maintenanceReason } = isSlotBooked(start24, end24);
       const isPast = isSlotPastTime(slotStart);
       const { price: resolvedPrice, rateType } = getSlotPriceForBox(activeBox, selectedDate.dayOfWeek, start24);
 
@@ -269,6 +285,8 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
         tagLabel: rateType === 'WEEKEND' ? 'Weekend' : rateType === 'NIGHT' ? 'Night Rate' : tagLabel,
         isBooked,
         bookedBy,
+        isMaintenance,
+        maintenanceReason,
         isPast,
       });
 
@@ -276,13 +294,23 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
     }
 
     return generatedSlots;
-  }, [activeBox, selectedDate, bookings, remoteBookings, offlineBlocks, ground.id, ground.boxes.length]);
+  }, [activeBox, selectedDate, bookings, remoteBookings, remoteBlocks, offlineBlocks, ground.id, ground.boxes.length]);
 
-  // Filtered Slots based on active category tab
+  // Base slots after Available Only toggle (used for category counts)
+  const baseFilteredSlots = useMemo(() => {
+    return onlyAvailable ? slots.filter((s) => !s.isBooked && !s.isPast) : slots;
+  }, [slots, onlyAvailable]);
+
+  const availableCount = useMemo(
+    () => slots.filter((s) => !s.isBooked && !s.isPast).length,
+    [slots]
+  );
+
+  // Filtered Slots based on active category tab & Available Only toggle
   const visibleSlots = useMemo(() => {
-    if (slotCategoryFilter === 'ALL') return slots;
-    return slots.filter(s => s.category === slotCategoryFilter);
-  }, [slots, slotCategoryFilter]);
+    if (slotCategoryFilter === 'ALL') return baseFilteredSlots;
+    return baseFilteredSlots.filter(s => s.category === slotCategoryFilter);
+  }, [baseFilteredSlots, slotCategoryFilter]);
 
   const refundTiers = useMemo(() => {
     if (ground.paymentSettings?.refundTiers && ground.paymentSettings.refundTiers.length > 0) {
@@ -295,11 +323,10 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
 
   const toggleSlot = (slot: SlotItem) => {
     if (slot.isBooked || slot.isPast) return;
-    if (selectedSlotIds.includes(slot.id)) {
-      setSelectedSlotIds(prev => prev.filter(id => id !== slot.id));
-    } else {
-      setSelectedSlotIds(prev => [...prev, slot.id]);
-    }
+    setHoldError(null);
+    setSelectedSlotIds((prev) =>
+      prev.includes(slot.id) ? prev.filter((id) => id !== slot.id) : [...prev, slot.id]
+    );
   };
 
   const selectedSlotsList = slots.filter(s => selectedSlotIds.includes(s.id) && !s.isBooked && !s.isPast);
@@ -317,18 +344,39 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
   const handleProceed = async () => {
     if (selectedSlotsList.length === 0 || isHoldingSlot) return;
     
-    // Sort slots by time
+    // Sort slots by time and group into contiguous segments (supports any non-consecutive selection)
     const sortedSlots = [...selectedSlotsList].sort((a, b) => a.startTime.localeCompare(b.startTime));
-
-    // Ensure selected slots are contiguous (no gaps like 6-7 PM + 9-10 PM)
-    for (let i = 1; i < sortedSlots.length; i++) {
-      if (sortedSlots[i].startTime !== sortedSlots[i - 1].endTime) {
-        setHoldError('Please select consecutive time slots (without gaps) for a single booking.');
-        return;
+    const segments: Array<{ startTime: string; endTime: string; totalAmount: number }> = [];
+    for (const s of sortedSlots) {
+      const last = segments[segments.length - 1];
+      if (last && last.endTime === s.startTime) {
+        last.endTime = s.endTime;
+        last.totalAmount += s.price;
+      } else {
+        segments.push({ startTime: s.startTime, endTime: s.endTime, totalAmount: s.price });
       }
     }
+
     const finalAdvance = paymentPreference === 'ADVANCE' ? advancePayable : totalAmount;
     const finalBalance = paymentPreference === 'ADVANCE' ? balanceAmount : 0;
+
+    let remainingAdv = finalAdvance;
+    const segmentPayloads = segments.map((seg, idx) => {
+      const isLast = idx === segments.length - 1;
+      const segAdv = isLast
+        ? remainingAdv
+        : totalAmount > 0
+        ? Math.min(seg.totalAmount, Math.round((finalAdvance * seg.totalAmount) / totalAmount))
+        : 0;
+      remainingAdv -= segAdv;
+      return {
+        startTime: seg.startTime,
+        endTime: seg.endTime,
+        totalAmount: seg.totalAmount,
+        advanceAmount: segAdv,
+        balanceAmount: Math.max(0, seg.totalAmount - segAdv),
+      };
+    });
 
     setIsHoldingSlot(true);
     setHoldError(null);
@@ -346,6 +394,7 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
           totalAmount,
           advanceAmount: finalAdvance,
           balanceAmount: finalBalance,
+          segments: segmentPayloads,
           refundPolicySnapshot: refundTiers,
         }),
       });
@@ -364,12 +413,14 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
         date: selectedDate.dateStr,
         dateDisplay: `${selectedDate.dayName}, ${selectedDate.dayNumber} ${selectedDate.monthName}`,
         slots: sortedSlots,
+        segments: segmentPayloads,
         totalHours: sortedSlots.length,
         totalAmount,
         advancePayable: finalAdvance,
         balanceAmount: finalBalance,
         paymentPreference,
         holdId: data.holdId,
+        holdIds: Array.isArray(data.holdIds) ? data.holdIds : [data.holdId],
         holdExpiresAt: data.holdExpiresAt,
       });
     } catch (err) {
@@ -539,29 +590,31 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
             </div>
           </div>
 
-          {/* 2. Slot Legend & Time Filter Tabs */}
+          {/* 2. Slot Header, Available Toggle & Time Filter Tabs */}
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-emerald-700" />
-                Select Available Timing
+                <span>Select Timing</span>
+                <span className="text-[11px] font-semibold text-emerald-700">({availableCount} open)</span>
               </div>
-              <div className="flex items-center space-x-2 text-[10px] font-semibold text-slate-500">
-                <span className="flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500" /> Available
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-slate-300" /> Booked
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-slate-400/60" /> Passed
-                </span>
-              </div>
+
+              <button
+                type="button"
+                onClick={() => setOnlyAvailable((prev) => !prev)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all flex items-center gap-1.5 cursor-pointer border ${
+                  onlyAvailable
+                    ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
+                    : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                <span>{onlyAvailable ? '✓ Available Only' : 'Show Available Only'}</span>
+              </button>
             </div>
 
-            {/* Time Filter Pills: All / Morning / Afternoon / Evening / Night */}
+            {/* Clean Time-of-Day Tabs */}
             <div 
-              className="flex items-center space-x-1.5 overflow-x-auto no-scrollbar pb-1"
+              className="flex items-center space-x-1.5 overflow-x-auto no-scrollbar pb-0.5"
               onWheel={(e) => {
                 if (e.deltaY !== 0) {
                   e.currentTarget.scrollLeft += e.deltaY;
@@ -569,11 +622,11 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
               }}
             >
               {[
-                { key: 'ALL', label: 'All Slots', icon: null },
-                { key: 'morning', label: 'Morning', icon: Sun },
-                { key: 'afternoon', label: 'Afternoon', icon: Sun },
-                { key: 'evening', label: 'Evening', icon: Sunset },
-                { key: 'night', label: 'Night 🌙', icon: Moon },
+                { key: 'ALL', label: 'All' },
+                { key: 'morning', label: 'Morning' },
+                { key: 'afternoon', label: 'Afternoon' },
+                { key: 'evening', label: 'Evening' },
+                { key: 'night', label: 'Night 🌙' },
               ].map(tab => {
                 const isActive = slotCategoryFilter === tab.key;
                 return (
@@ -581,13 +634,13 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
                     key={tab.key}
                     type="button"
                     onClick={() => setSlotCategoryFilter(tab.key as any)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center space-x-1 flex-shrink-0 cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex-shrink-0 cursor-pointer ${
                       isActive
                         ? 'bg-slate-900 text-white shadow-xs'
                         : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                     }`}
                   >
-                    <span>{tab.label}</span>
+                    {tab.label}
                   </button>
                 );
               })}
@@ -596,6 +649,23 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
 
           {/* 3. Slot Grid (2 Columns) */}
           <div className="grid grid-cols-2 gap-2.5">
+            {visibleSlots.length === 0 && (
+              <div className="col-span-2 p-6 rounded-2xl bg-slate-50 border border-slate-200 text-center space-y-2">
+                <p className="text-xs font-bold text-slate-700">
+                  {onlyAvailable ? 'No available slots in this time filter.' : 'No slots in this time filter.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSlotCategoryFilter('ALL');
+                    setOnlyAvailable(false);
+                  }}
+                  className="px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  Show All Slots ({slots.length})
+                </button>
+              </div>
+            )}
             {visibleSlots.map((s) => {
               const isSelected = selectedSlotIds.includes(s.id);
               const isBooked = s.isBooked;
@@ -623,6 +693,28 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
               }
 
               if (isBooked) {
+                if (s.isMaintenance) {
+                  return (
+                    <div
+                      key={s.id}
+                      className="p-3 rounded-2xl bg-amber-50/80 border border-amber-200/90 cursor-not-allowed select-none flex flex-col justify-between"
+                      title={s.maintenanceReason ? `Closed for: ${s.maintenanceReason}` : 'Temporarily closed for maintenance'}
+                    >
+                      <div className="flex items-center justify-between text-xs font-bold text-amber-900">
+                        <span className="truncate">{s.label}</span>
+                        <Lock className="w-3.5 h-3.5 text-amber-600 flex-shrink-0" />
+                      </div>
+                      <div className="flex items-center justify-between mt-2.5 pt-1.5 border-t border-amber-200/70 text-[10px] font-bold">
+                        <span className="text-amber-700/80 truncate max-w-[70px]">
+                          {s.maintenanceReason || 'Closed'}
+                        </span>
+                        <span className="bg-amber-100 border border-amber-200 px-1.5 py-0.5 rounded text-[9px] text-amber-800 font-extrabold flex-shrink-0">
+                          Maintenance
+                        </span>
+                      </div>
+                    </div>
+                  );
+                }
                 return (
                   <div
                     key={s.id}
@@ -700,7 +792,18 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
                     <span>{selectedSlotsList.length} Hour{selectedSlotsList.length > 1 ? 's' : ''} Match Booking</span>
                   </div>
                   <div className="text-[11px] text-slate-500 font-medium mt-0.5">
-                    {selectedDate.dayName}, {selectedDate.dayNumber} {selectedDate.monthName} • {formatSlotTimeRange(selectedSlotsList[0]?.startTime, selectedSlotsList[selectedSlotsList.length - 1]?.endTime)}
+                    {selectedDate.dayName}, {selectedDate.dayNumber} {selectedDate.monthName} • {(() => {
+                      const segments: Array<{ start: string; end: string }> = [];
+                      for (const s of selectedSlotsList) {
+                        const last = segments[segments.length - 1];
+                        if (last && last.end === s.startTime) {
+                          last.end = s.endTime;
+                        } else {
+                          segments.push({ start: s.startTime, end: s.endTime });
+                        }
+                      }
+                      return segments.map((seg) => formatSlotTimeRange(seg.start, seg.end)).join(', ');
+                    })()}
                   </div>
                 </div>
 
@@ -708,21 +811,6 @@ export const SlotPickerModal: React.FC<SlotPickerModalProps> = ({
                   ₹{totalAmount}
                 </div>
               </div>
-
-              {ground.amenities?.some((a) => {
-                const lower = a.toLowerCase();
-                return lower.includes('bat') || lower.includes('ball') || lower.includes('rental');
-              }) && (
-                <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-emerald-800 font-bold bg-emerald-50/80 px-2.5 py-1.5 rounded-xl">
-                  <span className="flex items-center space-x-1.5">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                    <span>Bat & Ball Rental Included</span>
-                  </span>
-                  <span className="text-[9.5px] uppercase font-black bg-white px-2 py-0.5 rounded text-emerald-800 border border-emerald-200 shadow-2xs">
-                    Included
-                  </span>
-                </div>
-              )}
             </div>
           )}
 
